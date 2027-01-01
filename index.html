@@ -1,202 +1,269 @@
 <!doctype html>
-<html lang="uk">
+<html lang="uk" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f4c81" id="themeColorMeta">
+  <meta name="theme-color" content="#0f2942" id="themeColorMeta">
   <meta name="description" content="Локальний облік пацієнтів ОПВ та РХП, ліжко-днів і навантаження лікарів із зашифрованою синхронізацією між ПК і телефоном.">
   <title>Облік пацієнтів — ОПВ та РХП</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="apple-touch-icon" href="./icon.svg">
-  <link rel="stylesheet" href="./styles.css?v=2">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="./styles.css?v=5">
 </head>
 <body>
-  <header class="app-header">
-    <div class="container header-inner">
-      <div class="brand">
-        <img src="./icon.svg" alt="" class="brand-icon" width="36" height="36">
-        <div>
-          <h1 class="brand-title">Облік пацієнтів</h1>
-          <div class="brand-subtitle">ОПВ та РХП · Локальна обробка · AES-256</div>
+  <div class="app-shell">
+    <!-- Hero панель -->
+    <header class="hero-panel">
+      <div class="hero-top">
+        <div class="hero-title-group">
+          <h1 class="hero-title">Пацієнти</h1>
+          <button type="button" id="importGridBtn" class="hero-cta-inline">
+            <span aria-hidden="true">+</span> Імпорт Grid.xlsx
+          </button>
+        </div>
+
+        <div class="dept-tabs" role="tablist" aria-label="Вибір відділення">
+          <button type="button" class="dept-tab is-active" data-dept="ALL" role="tab" aria-selected="true">
+            Усі <span class="tab-badge" id="badgeAll">0</span>
+          </button>
+          <button type="button" class="dept-tab" data-dept="ОПВ" role="tab" aria-selected="false">
+            ОПВ <span class="tab-badge" id="badgeOPV">0</span>
+          </button>
+          <button type="button" class="dept-tab" data-dept="РХП" role="tab" aria-selected="false">
+            РХП <span class="tab-badge" id="badgeRHP">0</span>
+          </button>
         </div>
       </div>
 
-      <div class="header-actions">
-        <button type="button" id="themeToggleBtn" class="btn btn-secondary btn-icon-only" title="Перемкнути тему (День / Ніч)" aria-label="Перемкнути тему">
-          <span aria-hidden="true">🌙</span>
-        </button>
-        <button type="button" id="openAppearanceBtn" class="btn btn-secondary btn-icon-label" title="Налаштування вигляду (тема, шрифт, щільність)">
-          <span class="btn-icon" aria-hidden="true">Аа</span>
-          <span class="hide-xs">Вигляд</span>
-        </button>
-        <button type="button" id="syncStatusBtn" class="sync-pill sync-pill--idle" title="Синхронізація">
-          <span class="sync-dot"></span>
-          <span id="syncStatusText">Не налаштовано</span>
-        </button>
-        <button type="button" id="openSettingsBtn" class="btn btn-secondary btn-icon-label" title="Налаштування та синхронізація">
-          <span class="btn-icon" aria-hidden="true">⚙</span>
-          <span class="hide-xs">Синхронізація</span>
-        </button>
-      </div>
-    </div>
-  </header>
+      <div class="hero-stats">
+        <div class="hero-stat-card">
+          <div class="hero-stat-header">
+            <div class="hero-stat-label">На лікуванні</div>
+            <div class="hero-stat-value" id="kpiActive">0</div>
+          </div>
+          <div class="hero-dept-breakdown">
+            <span class="hero-dept-pill hero-dept-pill--opv">ОПВ: <strong id="kpiOpvCount">0</strong></span>
+            <span class="hero-dept-pill hero-dept-pill--rhp">РХП: <strong id="kpiRhpCount">0</strong></span>
+          </div>
+        </div>
 
-  <main class="container main-content">
-    <!-- Панель дій -->
-    <section class="action-bar card">
-      <div class="dept-tabs" role="tablist" aria-label="Вибір відділення">
-        <button type="button" class="dept-tab is-active" data-dept="ALL" role="tab" aria-selected="true">
-          Усі <span class="tab-badge" id="badgeAll">0</span>
-        </button>
-        <button type="button" class="dept-tab" data-dept="ОПВ" role="tab" aria-selected="false">
-          ОПВ <span class="tab-badge" id="badgeOPV">0</span>
-        </button>
-        <button type="button" class="dept-tab" data-dept="РХП" role="tab" aria-selected="false">
-          РХП <span class="tab-badge" id="badgeRHP">0</span>
-        </button>
-      </div>
-
-      <div class="primary-buttons">
-        <button type="button" id="importGridBtn" class="btn btn-primary">
-          <span aria-hidden="true">📥</span> Імпорт Grid.xlsx
-        </button>
-        <button type="button" id="importPatientsBtn" class="btn btn-secondary">
-          <span aria-hidden="true">📄</span> Імпорт Пацієнти
-        </button>
-        <button type="button" id="addPatientBtn" class="btn btn-secondary">
-          <span aria-hidden="true">➕</span> Додати
-        </button>
-        <button type="button" id="exportExcelBtn" class="btn btn-success">
-          <span aria-hidden="true">📊</span> Експорт Excel
-        </button>
-        <button type="button" id="openClearDbBtn" class="btn btn-danger-outline" title="Очистити базу пацієнтів">
-          <span aria-hidden="true">🗑</span> <span class="hide-xs">Очистити</span>
-        </button>
+        <div class="hero-stat-card">
+          <div class="hero-stat-label">Ліжко-дні (активні)</div>
+          <div class="hero-bd-buckets">
+            <div class="hero-bd-bucket hero-bd-bucket--short">
+              <strong id="kpiBdUnder14">0</strong>
+              <span>до 14 дн.</span>
+            </div>
+            <div class="hero-bd-bucket hero-bd-bucket--mid">
+              <strong id="kpiBd14to21">0</strong>
+              <span>14–21 дн.</span>
+            </div>
+            <div class="hero-bd-bucket hero-bd-bucket--long">
+              <strong id="kpiBdOver21">0</strong>
+              <span>&gt; 21 дн.</span>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- Приховані file input -->
       <input type="file" id="gridFileInput" accept=".xlsx,.xls,.csv" hidden>
       <input type="file" id="patientsFileInput" accept=".xlsx,.xls,.csv" hidden>
       <input type="file" id="backupFileInput" accept=".json,application/json" hidden>
-    </section>
+    </header>
 
-    <!-- Період, дата розрахунку та активні пацієнти -->
-    <section class="date-controls card">
-      <div class="date-group">
-        <label for="referenceDateInput">Дата розрахунку л/д</label>
-        <input type="date" id="referenceDateInput" class="input">
-      </div>
-      <div class="date-group">
-        <label for="periodFromInput">Період від</label>
-        <input type="date" id="periodFromInput" class="input">
-      </div>
-      <div class="date-group">
-        <label for="periodToInput">Період до</label>
-        <input type="date" id="periodToInput" class="input">
-      </div>
-      <div class="date-group date-group--actions">
-        <button type="button" id="resetDatesBtn" class="btn btn-ghost btn-sm">Скинути</button>
-      </div>
-      <div class="active-stat-inline">
-        <div class="active-stat-main">
-          <span class="active-stat-label">На лікуванні:</span>
-          <strong class="active-stat-value" id="kpiActive">0</strong>
-        </div>
-        <div class="active-stat-sub" id="kpiActiveSub">ОПВ: 0 · РХП: 0</div>
-      </div>
-      <div class="last-import-info" id="lastImportInfo"></div>
-    </section>
+    <main class="main-content">
+      <!-- Банер / сповіщення про синхронізацію -->
+      <button type="button" id="syncStatusBtn" class="sync-banner sync-banner--warn" title="Статус синхронізації">
+        <span class="sync-banner-icon" aria-hidden="true">⚠</span>
+        <span id="syncStatusText">Синхронізація вимкнена, записи є лише на цьому пристрої. Торкніться, щоб увімкнути.</span>
+      </button>
 
-    <!-- Навантаження лікарів -->
-    <section class="card section-card">
-      <div class="section-header">
-        <div>
-          <h2 class="section-title">Навантаження лікарів</h2>
-          <p class="section-hint">Натисніть на лікаря, щоб відфільтрувати список пацієнтів</p>
-        </div>
-        <button type="button" id="clearDoctorFilterBtn" class="filter-chip hidden">
-          Лікар: <strong id="activeDoctorChipName"></strong> ×
+      <!-- Рядок періоду та кнопка меню -->
+      <div class="controls-row">
+        <button type="button" id="periodPillBtn" class="period-pill" aria-expanded="false" aria-controls="dateControlsDrawer">
+          <span>Період:</span>
+          <strong id="periodPillValue">весь час</strong>
+          <span class="chev" aria-hidden="true">▾</span>
         </button>
+
+        <div class="menu-wrap">
+          <button type="button" id="menuToggleBtn" class="icon-circle-btn" aria-haspopup="true" aria-expanded="false" aria-controls="mainMenuDropdown" title="Меню та налаштування">
+            <span aria-hidden="true">⚙</span>
+            <span class="circle-dot" id="menuAlertDot"></span>
+          </button>
+
+          <div id="mainMenuDropdown" class="dropdown-menu hidden" role="menu">
+            <div class="menu-label">Дані та експорт</div>
+            <button type="button" id="importPatientsBtn" class="menu-item" role="menuitem">
+              <span class="menu-item-icon" aria-hidden="true">📄</span>
+              <span>Імпорт Пацієнти.xlsx</span>
+            </button>
+            <button type="button" id="addPatientBtn" class="menu-item" role="menuitem">
+              <span class="menu-item-icon" aria-hidden="true">➕</span>
+              <span>Додати пацієнта</span>
+            </button>
+            <button type="button" id="exportExcelBtn" class="menu-item" role="menuitem">
+              <span class="menu-item-icon" aria-hidden="true">📊</span>
+              <span>Експорт в Excel</span>
+            </button>
+
+            <div class="menu-divider"></div>
+            <div class="menu-label">Налаштування</div>
+            <button type="button" id="themeToggleBtn" class="menu-item" role="menuitem">
+              <span class="menu-item-icon" aria-hidden="true">☀️</span>
+              <span>Світла тема (День)</span>
+            </button>
+            <button type="button" id="openAppearanceBtn" class="menu-item" role="menuitem">
+              <span class="menu-item-icon" aria-hidden="true">Аа</span>
+              <span>Вигляд (шрифт, щільність)</span>
+            </button>
+            <button type="button" id="openSettingsBtn" class="menu-item" role="menuitem">
+              <span class="menu-item-icon" aria-hidden="true">🔄</span>
+              <span>Синхронізація та копії</span>
+            </button>
+
+            <div class="menu-divider"></div>
+            <div class="menu-label">База даних</div>
+            <button type="button" id="openClearDbBtn" class="menu-item menu-item--danger" role="menuitem">
+              <span class="menu-item-icon" aria-hidden="true">🗑</span>
+              <span>Очистити базу</span>
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div class="table-wrap">
-        <table class="data-table doctor-table">
-          <thead>
-            <tr>
-              <th>Лікуючий лікар</th>
-              <th class="num">ОПВ / РХП</th>
-              <th class="num">Активні</th>
-              <th class="num">Виписані</th>
-              <th class="num">Ліжко-дні</th>
-              <th class="num">Сер. л/д</th>
-            </tr>
-          </thead>
-          <tbody id="doctorTableBody">
-            <tr>
-              <td colspan="6" class="empty-cell">Немає даних. Імпортуйте файл Grid.xlsx або додайте пацієнта.</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+      <!-- Випадаюча панель дат -->
+      <section id="dateControlsDrawer" class="date-controls card hidden">
+        <div class="date-group">
+          <label for="referenceDateInput">Дата розрахунку л/д</label>
+          <input type="date" id="referenceDateInput" class="input">
+        </div>
+        <div class="date-group">
+          <label for="periodFromInput">Період від</label>
+          <input type="date" id="periodFromInput" class="input">
+        </div>
+        <div class="date-group">
+          <label for="periodToInput">Період до</label>
+          <input type="date" id="periodToInput" class="input">
+        </div>
+        <div class="date-group date-group--actions">
+          <button type="button" id="resetDatesBtn" class="btn btn-secondary btn-sm">Скинути</button>
+        </div>
+        <div class="last-import-info" id="lastImportInfo"></div>
+      </section>
 
-    <!-- Список пацієнтів -->
-    <section class="card section-card">
-      <div class="section-header">
-        <div>
-          <h2 class="section-title">Список пацієнтів</h2>
-          <p class="section-hint" id="patientsCountHint">Показано: 0</p>
+      <!-- Пошук та перемикач статусу -->
+      <section class="search-block">
+        <input type="search" id="searchInput" class="search-bar" placeholder="Пошук за ПІП, ІХ №, лікарем, діагнозом">
+        <div class="status-pill-group" role="group" aria-label="Фільтр за статусом">
+          <button type="button" class="status-pill-btn is-active" data-status="active">Активні</button>
+          <button type="button" class="status-pill-btn" data-status="discharged">Виписані</button>
+          <button type="button" class="status-pill-btn" data-status="all">Усі</button>
+        </div>
+      </section>
+
+      <!-- Навантаження лікарів -->
+      <section class="card section-card">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Навантаження лікарів</h2>
+            <p class="section-hint">Натисніть на лікаря, щоб відфільтрувати список пацієнтів</p>
+          </div>
+          <div class="section-header-right">
+            <button type="button" id="clearDoctorFilterBtn" class="filter-chip hidden">
+              Лікар: <strong id="activeDoctorChipName"></strong> ×
+            </button>
+            <div class="col-picker-wrap">
+              <button type="button" id="doctorColsBtn" class="btn btn-secondary btn-sm" aria-haspopup="true" aria-expanded="false" aria-controls="doctorColsMenu">
+                Стовпці ▾
+              </button>
+              <div id="doctorColsMenu" class="col-picker-menu hidden" role="menu"></div>
+            </div>
+          </div>
         </div>
 
-        <div class="list-filters">
-          <input type="search" id="searchInput" class="input search-input" placeholder="Пошук: ПІП, ІХ №, лікар, діагноз, звання…">
-          <select id="statusFilterSelect" class="input select-sm" aria-label="Фільтр за статусом">
-            <option value="active">Активні</option>
-            <option value="discharged">Виписані</option>
-            <option value="all">Усі</option>
-          </select>
-          <select id="sortSelect" class="input select-sm" aria-label="Сортування">
-            <option value="admission_desc">Поступлення (новіші)</option>
-            <option value="admission_asc">Поступлення (давніші)</option>
-            <option value="beddays_desc">Ліжко-дні (більше)</option>
-            <option value="name_asc">ПІП (А→Я)</option>
-            <option value="doctor_asc">Лікар (А→Я)</option>
-          </select>
+        <div class="table-wrap">
+          <table class="data-table doctor-table" id="doctorTable">
+            <thead>
+              <tr>
+                <th>Лікуючий лікар</th>
+                <th class="num" data-col="ratio">ОПВ / РХП</th>
+                <th class="num" data-col="active">Активні</th>
+                <th class="num" data-col="discharged">Виписані</th>
+                <th class="num" data-col="beddays">Ліжко-дні</th>
+                <th class="num" data-col="avg">Сер. л/д</th>
+              </tr>
+            </thead>
+            <tbody id="doctorTableBody">
+              <tr>
+                <td colspan="6" class="empty-cell">Немає активних пацієнтів. Імпортуйте файл Grid.xlsx або додайте пацієнта.</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-      </div>
+      </section>
 
-      <!-- Таблиця пацієнтів -->
-      <div class="table-wrap">
-        <table class="data-table patient-table">
-          <thead>
-            <tr>
-              <th>ІХ №</th>
-              <th>ПІП / Звання</th>
-              <th>Відд.</th>
-              <th>Лікар</th>
-              <th>Поступлення</th>
-              <th>Виписка</th>
-              <th class="num">Л/д</th>
-              <th class="num">Після пор.</th>
-              <th>Діагноз</th>
-              <th>Статус</th>
-              <th class="actions-col">Дії</th>
-            </tr>
-          </thead>
-          <tbody id="patientTableBody">
-            <tr>
-              <td colspan="11" class="empty-cell">Пацієнтів ще немає. Натисніть «Імпорт Grid.xlsx».</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+      <!-- Список пацієнтів -->
+      <section class="card section-card">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Список пацієнтів</h2>
+            <p class="section-hint" id="patientsCountHint">Показано: 0</p>
+          </div>
 
-    <footer class="app-footer">
-      Усі Excel-файли обробляються локально у вашому браузері. У хмару (приватний GitHub Gist) потрапляють лише зашифровані дані AES-256-GCM.
-    </footer>
-  </main>
+          <div class="section-header-right">
+            <select id="sortSelect" class="input select-sm" aria-label="Сортування">
+              <option value="admission_desc">Поступлення (новіші)</option>
+              <option value="admission_asc">Поступлення (давніші)</option>
+              <option value="beddays_desc">Ліжко-дні (більше)</option>
+              <option value="name_asc">ПІП (А→Я)</option>
+              <option value="doctor_asc">Лікар (А→Я)</option>
+            </select>
+            <div class="col-picker-wrap">
+              <button type="button" id="patientColsBtn" class="btn btn-secondary btn-sm" aria-haspopup="true" aria-expanded="false" aria-controls="patientColsMenu">
+                Стовпці ▾
+              </button>
+              <div id="patientColsMenu" class="col-picker-menu hidden" role="menu"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table patient-table" id="patientTable">
+            <thead>
+              <tr>
+                <th data-col="history">ІХ №</th>
+                <th>ПІП / Звання</th>
+                <th data-col="dept">Відд.</th>
+                <th data-col="doctor">Лікар</th>
+                <th data-col="admission">Поступлення</th>
+                <th data-col="discharge">Виписка</th>
+                <th class="num" data-col="beddays">Л/д</th>
+                <th class="num" data-col="injury">Після пор.</th>
+                <th data-col="diagnosis">Діагноз</th>
+                <th data-col="status">Статус</th>
+                <th class="actions-col" data-col="actions">Дії</th>
+              </tr>
+            </thead>
+            <tbody id="patientTableBody">
+              <tr>
+                <td colspan="11" class="empty-cell">Пацієнтів ще немає. Натисніть «+ Імпорт Grid.xlsx».</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <footer class="app-footer">
+        Дані обробляються локально у вашому браузері. У приватний GitHub Gist потрапляє лише зашифрована копія AES-256-GCM.
+      </footer>
+    </main>
+  </div>
 
   <!-- Модальне вікно: Імпорт Grid.xlsx -->
   <div class="modal-backdrop hidden" id="gridImportModal" role="dialog" aria-modal="true" aria-labelledby="gridImportTitle">
@@ -502,10 +569,10 @@
 
   <!-- Залежності (класичні скрипти для підтримки file:// та GitHub Pages) -->
   <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script defer src="./js/utils.js?v=2"></script>
-  <script defer src="./js/crypto.js?v=2"></script>
-  <script defer src="./js/excel.js?v=2"></script>
-  <script defer src="./js/sync.js?v=2"></script>
-  <script defer src="./js/app.js?v=2"></script>
+  <script defer src="./js/utils.js?v=5"></script>
+  <script defer src="./js/crypto.js?v=5"></script>
+  <script defer src="./js/excel.js?v=5"></script>
+  <script defer src="./js/sync.js?v=5"></script>
+  <script defer src="./js/app.js?v=5"></script>
 </body>
 </html>

@@ -280,6 +280,11 @@
     var dischargedCount = 0;
     var totalBedDays = 0;
     var countedForAvg = 0;
+    var bedDaysBuckets = {
+      under14: 0,
+      mid14to21: 0,
+      over21: 0
+    };
 
     var doctorMap = {};
     var deptTotals = {
@@ -292,8 +297,16 @@
       var isDischarged = pt.status === 'discharged';
       var bd = calculateBedDays(pt, referenceDate);
 
-      if (isDischarged) dischargedCount++;
-      else activeCount++;
+      if (isDischarged) {
+        dischargedCount++;
+      } else {
+        activeCount++;
+        if (bd !== null) {
+          if (bd < 14) bedDaysBuckets.under14++;
+          else if (bd <= 21) bedDaysBuckets.mid14to21++;
+          else bedDaysBuckets.over21++;
+        }
+      }
 
       if (bd !== null) {
         totalBedDays += bd;
@@ -374,6 +387,7 @@
       opvTotal: opvTotal,
       rhpTotal: rhpTotal,
       allActive: opvActive + rhpActive,
+      bedDaysBuckets: bedDaysBuckets,
       deptTotals: deptTotals,
       doctors: doctors,
       filteredPatients: filtered

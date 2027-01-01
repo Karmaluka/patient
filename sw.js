@@ -1,15 +1,15 @@
-const CACHE_NAME = 'patient-registry-v2';
+const CACHE_NAME = 'patient-registry-v5';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=2',
+  './styles.css?v=5',
   './manifest.json',
   './icon.svg',
-  './js/utils.js?v=2',
-  './js/crypto.js?v=2',
-  './js/excel.js?v=2',
-  './js/sync.js?v=2',
-  './js/app.js?v=2',
+  './js/utils.js?v=5',
+  './js/crypto.js?v=5',
+  './js/excel.js?v=5',
+  './js/sync.js?v=5',
+  './js/app.js?v=5',
   'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'
 ];
 
@@ -72,7 +72,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Для сторонніх CDN (SheetJS): Cache-first
+  // Для сторонніх CDN (SheetJS, шрифти): Cache-first
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) return cached;

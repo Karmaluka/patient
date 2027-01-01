@@ -114,33 +114,45 @@
   function updateSyncPill() {
     var btn = el('syncStatusBtn');
     var text = el('syncStatusText');
+    var dot = el('menuAlertDot');
     if (!btn || !text) return;
 
-    var statusClass = 'sync-pill--idle';
-    var label = 'Не налаштовано';
+    var statusClass = 'sync-banner--warn';
+    var icon = '⚠';
+    var label = 'Синхронізація вимкнена, записи є лише на цьому пристрої. Торкніться, щоб увімкнути.';
+    var showAlert = true;
 
     if (ui.isSyncing) {
-      statusClass = 'sync-pill--syncing';
-      label = 'Синхронізація…';
+      statusClass = 'sync-banner--syncing';
+      icon = '⏳';
+      label = 'Синхронізація з GitHub Gist…';
+      showAlert = false;
     } else if (ui.syncStatus === 'error') {
-      statusClass = 'sync-pill--error';
-      label = ui.syncLabel || 'Помилка синхр.';
+      statusClass = 'sync-banner--error';
+      icon = '✕';
+      label = ui.syncLabel || 'Помилка синхронізації. Натисніть для перевірки.';
+      showAlert = true;
     } else if (isSyncConfigured()) {
-      statusClass = 'sync-pill--ok';
+      statusClass = 'sync-banner--ok';
+      icon = '✓';
+      showAlert = false;
       if (ui.syncStatus === 'ok' && ui.syncLabel) {
         label = ui.syncLabel;
       } else if (syncConfig.lastSyncAt) {
         var d = new Date(syncConfig.lastSyncAt);
         var hh = d.getHours() < 10 ? '0' + d.getHours() : d.getHours();
         var mm = d.getMinutes() < 10 ? '0' + d.getMinutes() : d.getMinutes();
-        label = 'Синхр. ' + hh + ':' + mm;
+        label = 'Синхронізовано ' + hh + ':' + mm + ' · натисніть для оновлення';
       } else {
-        label = 'Готово до синхр.';
+        label = 'Синхронізація готова · натисніть для оновлення';
       }
     }
 
-    btn.className = 'sync-pill ' + statusClass;
+    btn.className = 'sync-banner ' + statusClass;
+    var iconEl = btn.querySelector('.sync-banner-icon');
+    if (iconEl) iconEl.textContent = icon;
     text.textContent = label;
+    if (dot) dot.classList.toggle('hidden', !showAlert);
   }
 
   function scheduleAutoSync() {
@@ -237,11 +249,23 @@
     var rhpImp = state.lastImports['РХП'] ? utils.formatDateTimeUA(state.lastImports['РХП']) : '—';
     el('lastImportInfo').textContent = 'Імпорт Grid — ОПВ: ' + opvImp + ' · РХП: ' + rhpImp;
 
-    // На лікуванні (активні)
+    // На лікуванні (активні) + всередині ОПВ / РХП + розподіл ліжко-днів
     el('kpiActive').textContent = stats.activeCount;
-    el('kpiActiveSub').textContent = ui.department === 'ALL'
-      ? ('ОПВ: ' + stats.opvActive + ' · РХП: ' + stats.rhpActive)
-      : ('Відділення ' + ui.department);
+    el('kpiOpvCount').textContent = stats.opvActive;
+    el('kpiRhpCount').textContent = stats.rhpActive;
+    var buckets = stats.bedDaysBuckets || { under14: 0, mid14to21: 0, over21: 0 };
+    el('kpiBdUnder14').textContent = buckets.under14;
+    el('kpiBd14to21').textContent = buckets.mid14to21;
+    el('kpiBdOver21').textContent = buckets.over21;
+
+    // Текст пігулки періоду
+    var pVal = 'весь час';
+    if (ui.periodFrom || ui.periodTo) {
+      var f = ui.periodFrom ? utils.formatDateUA(ui.periodFrom).slice(0, 5) : '…';
+      var t = ui.periodTo ? utils.formatDateUA(ui.periodTo).slice(0, 5) : '…';
+      pVal = f + ' — ' + t;
+    }
+    el('periodPillValue').textContent = pVal;
 
     // Активний фільтр лікаря
     var chipBtn = el('clearDoctorFilterBtn');
@@ -288,23 +312,44 @@
     }
   }
 
+  function closeMainMenu() {
+    var menu = el('mainMenuDropdown');
+    var btn = el('menuToggleBtn');
+    if (menu) menu.classList.add('hidden');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  }
+
   function renderDoctorTable(doctors) {
     var tbody = el('doctorTableBody');
-    if (!doctors || doctors.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">Немає даних. Імпортуйте файл Grid.xlsx або додайте пацієнта.</td></tr>';
+    var activeDoctors = (doctors || []).filter(function (doc) {
+      return doc && doc.active > 0;
+    });
+    if (activeDoctors.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">Немає активних пацієнтів. Імпортуйте файл Grid.xlsx або додайте пацієнта.</td></tr>';
       return;
     }
 
+    var maxActive = 1;
+    activeDoctors.forEach(function (d) {
+      if (d.active > maxActive) maxActive = d.active;
+    });
+
     var html = '';
-    doctors.forEach(function (doc) {
+    activeDoctors.forEach(function (doc) {
       var isSelected = ui.doctorFilter === doc.doctor;
+      var pct = Math.max(8, Math.round((doc.active / maxActive) * 100));
       html += '<tr class="' + (isSelected ? 'is-selected' : '') + '" data-doc="' + utils.escapeHtml(doc.doctor) + '">' +
-        '<td>' + utils.escapeHtml(doc.doctor) + '</td>' +
-        '<td class="num"><strong>' + doc.opvActive + ' / ' + doc.rhpActive + '</strong></td>' +
-        '<td class="num"><strong>' + doc.active + '</strong></td>' +
-        '<td class="num">' + doc.discharged + '</td>' +
-        '<td class="num">' + doc.totalBedDays + '</td>' +
-        '<td class="num">' + doc.avgBedDays + '</td>' +
+        '<td>' +
+          '<div class="doc-name-cell">' +
+            '<span class="doc-name">' + utils.escapeHtml(doc.doctor) + '</span>' +
+            '<div class="load-bar-track" aria-hidden="true"><div class="load-bar-fill" style="width:' + pct + '%"></div></div>' +
+          '</div>' +
+        '</td>' +
+        '<td class="num" data-col="ratio"><span class="ratio-pill"><span class="ratio-opv">' + doc.opvActive + '</span><span class="ratio-sep">/</span><span class="ratio-rhp">' + doc.rhpActive + '</span></span></td>' +
+        '<td class="num" data-col="active"><strong class="active-num">' + doc.active + '</strong></td>' +
+        '<td class="num muted-num" data-col="discharged">' + doc.discharged + '</td>' +
+        '<td class="num" data-col="beddays">' + doc.totalBedDays + '</td>' +
+        '<td class="num" data-col="avg">' + doc.avgBedDays + '</td>' +
       '</tr>';
     });
     tbody.innerHTML = html;
@@ -374,7 +419,9 @@
     list.forEach(function (p) {
       var bd = utils.calculateBedDays(p, ui.referenceDate);
       var bdDisplay = bd === null ? '—' : bd;
-      var bdClass = (bd !== null && bd >= 21) ? 'beddays-pill beddays-pill--long' : 'beddays-pill';
+      var bdClass = 'beddays-pill';
+      if (bd !== null && bd > 21) bdClass = 'beddays-pill beddays-pill--long';
+      else if (bd !== null && bd >= 14) bdClass = 'beddays-pill beddays-pill--mid';
       var injDays = utils.calculateDaysSinceInjury(p, ui.referenceDate);
       var injHtml = injDays !== null
         ? '<span class="beddays-pill" title="Дата поранення: ' + utils.escapeHtml(utils.formatDateUA(p.injuryDate)) + '">' + injDays + ' дн.</span>'
@@ -390,21 +437,21 @@
       var safeId = utils.escapeHtml(p.id);
 
       tableHtml += '<tr>' +
-        '<td><strong>' + utils.escapeHtml(p.historyNo || '—') + '</strong></td>' +
+        '<td data-col="history"><strong>' + utils.escapeHtml(p.historyNo || '—') + '</strong></td>' +
         '<td><div class="pt-name">' + utils.escapeHtml(p.fullName || '—') + '</div>' +
           (subMeta ? '<div class="pt-meta">' + utils.escapeHtml(subMeta) + '</div>' : '') + '</td>' +
-        '<td><span class="badge ' + deptBadgeClass + '">' + utils.escapeHtml(p.department) + '</span></td>' +
-        '<td>' + utils.escapeHtml(p.doctor || '—') + '</td>' +
-        '<td>' + utils.escapeHtml(utils.formatDateUA(p.admissionDate) || '—') +
+        '<td data-col="dept"><span class="badge ' + deptBadgeClass + '">' + utils.escapeHtml(p.department) + '</span></td>' +
+        '<td data-col="doctor">' + utils.escapeHtml(p.doctor || '—') + '</td>' +
+        '<td data-col="admission">' + utils.escapeHtml(utils.formatDateUA(p.admissionDate) || '—') +
           (p.deptAdmissionDate && p.deptAdmissionDate !== p.admissionDate
             ? '<div class="pt-meta">відд.: ' + utils.escapeHtml(utils.formatDateUA(p.deptAdmissionDate)) + '</div>'
             : '') + '</td>' +
-        '<td>' + utils.escapeHtml(isDischarged ? (utils.formatDateUA(p.dischargeDate) || '—') : '—') + '</td>' +
-        '<td class="num"><span class="' + bdClass + '">' + bdDisplay + '</span></td>' +
-        '<td class="num">' + injHtml + '</td>' +
-        '<td><div class="diag-cell" title="' + utils.escapeHtml(p.diagnosisMain || '') + '">' + utils.escapeHtml(p.diagnosisMain || '—') + '</div></td>' +
-        '<td>' + statusBadge + '</td>' +
-        '<td class="actions-col"><div class="row-actions">' +
+        '<td data-col="discharge">' + utils.escapeHtml(isDischarged ? (utils.formatDateUA(p.dischargeDate) || '—') : '—') + '</td>' +
+        '<td class="num" data-col="beddays"><span class="' + bdClass + '">' + bdDisplay + '</span></td>' +
+        '<td class="num" data-col="injury">' + injHtml + '</td>' +
+        '<td data-col="diagnosis"><div class="diag-cell" title="' + utils.escapeHtml(p.diagnosisMain || '') + '">' + utils.escapeHtml(p.diagnosisMain || '—') + '</div></td>' +
+        '<td data-col="status">' + statusBadge + '</td>' +
+        '<td class="actions-col" data-col="actions"><div class="row-actions">' +
           (!isDischarged
             ? '<button type="button" class="btn btn-secondary btn-sm" data-action="discharge" data-id="' + safeId + '">Виписати</button>'
             : '') +
@@ -909,11 +956,43 @@
     reader.readAsText(file);
   }
 
+  var DOCTOR_COLUMNS = [
+    { key: 'ratio', label: 'ОПВ / РХП' },
+    { key: 'active', label: 'Активні' },
+    { key: 'discharged', label: 'Виписані' },
+    { key: 'beddays', label: 'Ліжко-дні' },
+    { key: 'avg', label: 'Сер. л/д' }
+  ];
+
+  var PATIENT_COLUMNS = [
+    { key: 'history', label: 'ІХ №' },
+    { key: 'dept', label: 'Відд.' },
+    { key: 'doctor', label: 'Лікар' },
+    { key: 'admission', label: 'Поступлення' },
+    { key: 'discharge', label: 'Виписка' },
+    { key: 'beddays', label: 'Л/д' },
+    { key: 'injury', label: 'Після пор.' },
+    { key: 'diagnosis', label: 'Діагноз' },
+    { key: 'status', label: 'Статус' },
+    { key: 'actions', label: 'Дії' }
+  ];
+
   function loadPrefs() {
-    var def = { theme: 'light', fontSize: 'md', density: 'normal' };
+    var def = {
+      theme: 'dark',
+      fontSize: 'md',
+      density: 'normal',
+      hiddenDoctorCols: [],
+      hiddenPatientCols: []
+    };
     try {
       var raw = localStorage.getItem(PREFS_KEY);
-      if (raw) return Object.assign(def, JSON.parse(raw) || {});
+      if (raw) {
+        var parsed = JSON.parse(raw) || {};
+        def = Object.assign(def, parsed);
+        if (!Array.isArray(def.hiddenDoctorCols)) def.hiddenDoctorCols = [];
+        if (!Array.isArray(def.hiddenPatientCols)) def.hiddenPatientCols = [];
+      }
     } catch (err) {
       // ignore
     }
@@ -931,20 +1010,21 @@
 
   function applyPrefs() {
     var root = document.documentElement;
-    root.setAttribute('data-theme', prefs.theme || 'light');
+    root.setAttribute('data-theme', prefs.theme || 'dark');
     root.setAttribute('data-font-size', prefs.fontSize || 'md');
     root.setAttribute('data-density', prefs.density || 'normal');
 
     var toggleBtn = el('themeToggleBtn');
     if (toggleBtn) {
-      var isDark = prefs.theme === 'dark';
-      toggleBtn.textContent = isDark ? '☀️' : '🌙';
-      toggleBtn.title = isDark ? 'Увімкнути світлу тему (День)' : 'Увімкнути темну тему (Ніч)';
+      var isDark = prefs.theme !== 'light';
+      toggleBtn.innerHTML =
+        '<span class="menu-item-icon" aria-hidden="true">' + (isDark ? '☀️' : '🌙') + '</span>' +
+        '<span>' + (isDark ? 'Світла тема (День)' : 'Темна тема (Ніч)') + '</span>';
     }
 
     var metaTheme = el('themeColorMeta');
     if (metaTheme) {
-      metaTheme.setAttribute('content', prefs.theme === 'dark' ? '#0f172a' : '#0f4c81');
+      metaTheme.setAttribute('content', prefs.theme === 'light' ? '#164e78' : '#0f2942');
     }
 
     document.querySelectorAll('.seg-group[data-pref-group]').forEach(function (grp) {
@@ -952,6 +1032,59 @@
       grp.querySelectorAll('.seg-btn[data-pref-value]').forEach(function (btn) {
         btn.classList.toggle('is-active', btn.getAttribute('data-pref-value') === prefs[key]);
       });
+    });
+
+    applyColumnVisibility();
+  }
+
+  function applyColumnVisibility() {
+    var styleEl = el('colVisibilityStyle');
+    if (!styleEl) {
+      styleEl = document.createElement('style');
+      styleEl.id = 'colVisibilityStyle';
+      document.head.appendChild(styleEl);
+    }
+    var rules = [];
+    (prefs.hiddenDoctorCols || []).forEach(function (col) {
+      rules.push('#doctorTable [data-col="' + col + '"] { display: none !important; }');
+    });
+    (prefs.hiddenPatientCols || []).forEach(function (col) {
+      rules.push('#patientTable [data-col="' + col + '"] { display: none !important; }');
+    });
+    styleEl.textContent = rules.join('\n');
+  }
+
+  function renderColumnMenu(menuId, columns, prefKey) {
+    var menu = el(menuId);
+    if (!menu) return;
+    var hiddenList = prefs[prefKey] || [];
+    var html = '<div class="col-picker-title">Видимі стовпці</div>';
+    columns.forEach(function (c) {
+      var checked = hiddenList.indexOf(c.key) === -1;
+      html += '<label class="col-picker-item">' +
+        '<input type="checkbox" data-col-key="' + c.key + '" data-pref-key="' + prefKey + '"' + (checked ? ' checked' : '') + '>' +
+        '<span>' + utils.escapeHtml(c.label) + '</span>' +
+      '</label>';
+    });
+    html += '<div class="col-picker-reset">' +
+      '<button type="button" class="btn btn-ghost btn-sm" style="width:100%" data-reset-cols="' + prefKey + '">Показати всі</button>' +
+    '</div>';
+    menu.innerHTML = html;
+  }
+
+  function renderColumnMenus() {
+    renderColumnMenu('doctorColsMenu', DOCTOR_COLUMNS, 'hiddenDoctorCols');
+    renderColumnMenu('patientColsMenu', PATIENT_COLUMNS, 'hiddenPatientCols');
+  }
+
+  function closeColumnMenus() {
+    ['doctorColsMenu', 'patientColsMenu'].forEach(function (id) {
+      var m = el(id);
+      if (m) m.classList.add('hidden');
+    });
+    ['doctorColsBtn', 'patientColsBtn'].forEach(function (id) {
+      var b = el(id);
+      if (b) b.setAttribute('aria-expanded', 'false');
     });
   }
 
@@ -1119,13 +1252,27 @@
       ui.search = e.target.value || '';
       renderAll();
     });
-    el('statusFilterSelect').addEventListener('change', function (e) {
-      ui.statusFilter = e.target.value;
-      renderAll();
+    document.querySelectorAll('.status-pill-btn[data-status]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        ui.statusFilter = btn.getAttribute('data-status');
+        document.querySelectorAll('.status-pill-btn[data-status]').forEach(function (b) {
+          b.classList.toggle('is-active', b === btn);
+        });
+        renderAll();
+      });
     });
     el('sortSelect').addEventListener('change', function (e) {
       ui.sort = e.target.value;
       renderAll();
+    });
+
+    // Розкриття блоку періоду/дат
+    var periodBtn = el('periodPillBtn');
+    var dateDrawer = el('dateControlsDrawer');
+    periodBtn.addEventListener('click', function () {
+      var willOpen = dateDrawer.classList.contains('hidden');
+      dateDrawer.classList.toggle('hidden', !willOpen);
+      periodBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
     });
 
     // Дії у таблиці пацієнтів
@@ -1213,6 +1360,61 @@
       });
     });
 
+    // Підменю
+    var menuBtn = el('menuToggleBtn');
+    var menuDrop = el('mainMenuDropdown');
+    menuBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      closeColumnMenus();
+      var willOpen = menuDrop.classList.contains('hidden');
+      menuDrop.classList.toggle('hidden', !willOpen);
+      menuBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    });
+    menuDrop.addEventListener('click', function (e) {
+      if (e.target.closest('button')) closeMainMenu();
+    });
+
+    // Перемикачі видимості стовпців
+    function wireColPicker(btnId, menuId) {
+      var b = el(btnId);
+      var m = el(menuId);
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        closeMainMenu();
+        var willOpen = m.classList.contains('hidden');
+        closeColumnMenus();
+        m.classList.toggle('hidden', !willOpen);
+        b.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      });
+      m.addEventListener('change', function (e) {
+        var chk = e.target;
+        if (!chk.matches('input[data-col-key]')) return;
+        var key = chk.getAttribute('data-col-key');
+        var prefKey = chk.getAttribute('data-pref-key');
+        var list = (prefs[prefKey] || []).slice();
+        var idx = list.indexOf(key);
+        if (chk.checked && idx !== -1) list.splice(idx, 1);
+        else if (!chk.checked && idx === -1) list.push(key);
+        prefs[prefKey] = list;
+        savePrefs();
+      });
+      m.addEventListener('click', function (e) {
+        var rst = e.target.closest('button[data-reset-cols]');
+        if (!rst) return;
+        var prefKey = rst.getAttribute('data-reset-cols');
+        prefs[prefKey] = [];
+        savePrefs();
+        renderColumnMenus();
+      });
+    }
+    wireColPicker('doctorColsBtn', 'doctorColsMenu');
+    wireColPicker('patientColsBtn', 'patientColsMenu');
+
+    document.addEventListener('click', function (e) {
+      if (!e.target.closest('.menu-wrap')) closeMainMenu();
+      if (!e.target.closest('.col-picker-wrap')) closeColumnMenus();
+    });
+
     // Закриття модалок
     document.querySelectorAll('[data-close-modal]').forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -1226,6 +1428,8 @@
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
+        closeMainMenu();
+        closeColumnMenus();
         document.querySelectorAll('.modal-backdrop').forEach(function (m) {
           m.classList.add('hidden');
         });
@@ -1246,6 +1450,7 @@
 
   function init() {
     applyPrefs();
+    renderColumnMenus();
     bindEvents();
     renderAll();
     registerServiceWorker();

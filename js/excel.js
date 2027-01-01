@@ -797,7 +797,9 @@
     aoa.push(['2. Навантаження лікарів']);
     aoa.push(['Лікуючий лікар', 'ОПВ / РХП', 'Активні', 'Виписані', 'Всього', 'Сума ліжко-днів', 'Середній ліжко-день']);
 
-    stats.doctors.forEach(function (doc) {
+    stats.doctors.filter(function (doc) {
+      return doc.active > 0;
+    }).forEach(function (doc) {
       aoa.push([
         doc.doctor,
         doc.opvActive + ' / ' + doc.rhpActive,
