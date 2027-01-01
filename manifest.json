@@ -1,0 +1,20 @@
+{
+  "name": "Облік пацієнтів — ОПВ та РХП",
+  "short_name": "Пацієнти",
+  "description": "Локальний облік пацієнтів ОПВ та РХП, ліжко-днів і навантаження лікарів із зашифрованою синхронізацією",
+  "lang": "uk",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f4f7fb",
+  "theme_color": "#0f4c81",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

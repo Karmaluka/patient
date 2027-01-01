@@ -1,0 +1,1109 @@
+(function () {
+  'use strict';
+
+  var App = window.PatientApp;
+  var utils = App.utils;
+  var crypto = App.crypto;
+  var excel = App.excel;
+  var sync = App.sync;
+
+  // Стан інтерфейсу
+  var state = loadState();
+  var syncConfig = loadSyncConfig();
+  var ui = {
+    department: 'ALL',
+    doctorFilter: null,
+    statusFilter: 'active',
+    search: '',
+    sort: 'admission_desc',
+    referenceDate: utils.todayISO(),
+    periodFrom: '',
+    periodTo: '',
+    editingPatientId: null,
+    dischargePatientId: null,
+    pendingGrid: null,
+    pendingGridDept: 'РХП',
+    pendingPatients: null,
+    isSyncing: false,
+    syncTimer: null,
+    syncStatus: 'idle',
+    syncLabel: 'Не налаштовано'
+  };
+
+  function el(id) {
+    return document.getElementById(id);
+  }
+
+  function loadState() {
+    try {
+      var raw = localStorage.getItem(utils.STORAGE_KEY);
+      if (raw) return utils.ensureStateShape(JSON.parse(raw));
+    } catch (err) {
+      console.warn('Не вдалося завантажити локальний стан:', err);
+    }
+    return utils.createEmptyState();
+  }
+
+  function saveState(triggerSync) {
+    try {
+      localStorage.setItem(utils.STORAGE_KEY, JSON.stringify(state));
+    } catch (err) {
+      showToast('Не вдалося зберегти дані у памʼяті браузера (можливо переповнено localStorage).', 'error');
+    }
+    renderAll();
+    if (triggerSync && syncConfig.autoSync && isSyncConfigured()) {
+      scheduleAutoSync();
+    }
+  }
+
+  function loadSyncConfig() {
+    var def = { token: '', gistId: '', passphrase: '', autoSync: true, lastSyncAt: null };
+    try {
+      var raw = localStorage.getItem(utils.SYNC_CONFIG_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        return Object.assign(def, parsed || {});
+      }
+    } catch (err) {
+      // ignore
+    }
+    return def;
+  }
+
+  function saveSyncConfig() {
+    try {
+      localStorage.setItem(utils.SYNC_CONFIG_KEY, JSON.stringify(syncConfig));
+    } catch (err) {
+      // ignore
+    }
+    updateSyncPill();
+  }
+
+  function isSyncConfigured() {
+    return Boolean(syncConfig.token && syncConfig.passphrase && syncConfig.passphrase.length >= 4);
+  }
+
+  function showToast(message, type) {
+    var container = el('toastContainer');
+    var node = document.createElement('div');
+    node.className = 'toast' + (type ? ' toast--' + type : '');
+    node.textContent = message;
+    container.appendChild(node);
+    setTimeout(function () {
+      node.style.opacity = '0';
+      node.style.transition = 'opacity 0.25s';
+      setTimeout(function () {
+        if (node.parentNode) node.parentNode.removeChild(node);
+      }, 280);
+    }, 3800);
+  }
+
+  function openModal(id) {
+    var m = el(id);
+    if (m) m.classList.remove('hidden');
+  }
+
+  function closeModal(id) {
+    var m = el(id);
+    if (m) m.classList.add('hidden');
+  }
+
+  function updateSyncPill() {
+    var btn = el('syncStatusBtn');
+    var text = el('syncStatusText');
+    if (!btn || !text) return;
+
+    var statusClass = 'sync-pill--idle';
+    var label = 'Не налаштовано';
+
+    if (ui.isSyncing) {
+      statusClass = 'sync-pill--syncing';
+      label = 'Синхронізація…';
+    } else if (ui.syncStatus === 'error') {
+      statusClass = 'sync-pill--error';
+      label = ui.syncLabel || 'Помилка синхр.';
+    } else if (isSyncConfigured()) {
+      statusClass = 'sync-pill--ok';
+      if (ui.syncStatus === 'ok' && ui.syncLabel) {
+        label = ui.syncLabel;
+      } else if (syncConfig.lastSyncAt) {
+        var d = new Date(syncConfig.lastSyncAt);
+        var hh = d.getHours() < 10 ? '0' + d.getHours() : d.getHours();
+        var mm = d.getMinutes() < 10 ? '0' + d.getMinutes() : d.getMinutes();
+        label = 'Синхр. ' + hh + ':' + mm;
+      } else {
+        label = 'Готово до синхр.';
+      }
+    }
+
+    btn.className = 'sync-pill ' + statusClass;
+    text.textContent = label;
+  }
+
+  function scheduleAutoSync() {
+    if (ui.syncTimer) clearTimeout(ui.syncTimer);
+    ui.syncTimer = setTimeout(function () {
+      runSync({ silent: true });
+    }, 1500);
+  }
+
+  async function runSync(options) {
+    var opts = options || {};
+    if (ui.isSyncing) return;
+    if (!isSyncConfigured()) {
+      if (!opts.silent) {
+        showSyncFeedback('Вкажіть GitHub Token і пароль шифрування (мін. 4 символи).', 'error');
+      }
+      return;
+    }
+
+    ui.isSyncing = true;
+    updateSyncPill();
+    if (!opts.silent) {
+      showSyncFeedback('Зʼєднання з приватним GitHub Gist…', 'info');
+    }
+
+    try {
+      var res = await sync.syncNow(state, syncConfig);
+      state = res.state;
+      syncConfig.gistId = res.gistId || syncConfig.gistId;
+      syncConfig.lastSyncAt = new Date().toISOString();
+      saveSyncConfig();
+      saveState(false);
+
+      var dirLabel = {
+        created: 'Створено зашифрований Gist',
+        pulled: 'Отримано зміни з хмари',
+        pushed: 'Зміни відправлено у хмару',
+        merged: 'Дані обʼєднано та збережено',
+        'up-to-date': 'Усе актуально'
+      }[res.direction] || 'Синхронізовано';
+
+      ui.syncStatus = 'ok';
+      ui.syncLabel = '';
+      updateSyncPill();
+
+      if (!opts.silent) {
+        el('syncGistIdInput').value = syncConfig.gistId || '';
+        showSyncFeedback(dirLabel + ' · рев. ' + (state.revision || 0), 'ok');
+        showToast(dirLabel, 'success');
+      }
+    } catch (err) {
+      ui.syncStatus = 'error';
+      ui.syncLabel = 'Помилка синхр.';
+      updateSyncPill();
+      var msg = (err && err.message) ? err.message : 'Помилка синхронізації';
+      if (!opts.silent) {
+        showSyncFeedback(msg, 'error');
+      }
+      showToast(msg, 'error');
+    } finally {
+      ui.isSyncing = false;
+      updateSyncPill();
+    }
+  }
+
+  function showSyncFeedback(text, kind) {
+    var box = el('syncFeedback');
+    if (!box) return;
+    box.textContent = text;
+    box.className = 'sync-feedback sync-feedback--' + (kind || 'info');
+  }
+
+  // ===== Рендеринг =====
+  function renderAll() {
+    var stats = utils.computeStats(state.patients, {
+      department: ui.department,
+      referenceDate: ui.referenceDate,
+      periodFrom: ui.periodFrom,
+      periodTo: ui.periodTo
+    });
+
+    // Вкладки відділень
+    el('badgeAll').textContent = stats.allActive;
+    el('badgeOPV').textContent = stats.opvActive;
+    el('badgeRHP').textContent = stats.rhpActive;
+    document.querySelectorAll('.dept-tab').forEach(function (tab) {
+      var active = tab.getAttribute('data-dept') === ui.department;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+
+    // Останній імпорт
+    var opvImp = state.lastImports['ОПВ'] ? utils.formatDateTimeUA(state.lastImports['ОПВ']) : '—';
+    var rhpImp = state.lastImports['РХП'] ? utils.formatDateTimeUA(state.lastImports['РХП']) : '—';
+    el('lastImportInfo').textContent = 'Імпорт Grid — ОПВ: ' + opvImp + ' · РХП: ' + rhpImp;
+
+    // На лікуванні (активні)
+    el('kpiActive').textContent = stats.activeCount;
+    el('kpiActiveSub').textContent = ui.department === 'ALL'
+      ? ('ОПВ: ' + stats.opvActive + ' · РХП: ' + stats.rhpActive)
+      : ('Відділення ' + ui.department);
+
+    // Активний фільтр лікаря
+    var chipBtn = el('clearDoctorFilterBtn');
+    if (ui.doctorFilter) {
+      chipBtn.classList.remove('hidden');
+      el('activeDoctorChipName').textContent = ui.doctorFilter;
+    } else {
+      chipBtn.classList.add('hidden');
+    }
+
+    renderDoctorTable(stats.doctors);
+    renderPatients(stats.filteredPatients);
+    updateAutocompleteLists();
+    updateSyncPill();
+  }
+
+  function updateAutocompleteLists() {
+    var docSet = {};
+    var nameSet = {};
+    var patients = state.patients || {};
+    Object.keys(patients).forEach(function (id) {
+      var p = patients[id];
+      if (!p) return;
+      var doc = p.doctor ? String(p.doctor).trim() : '';
+      var name = p.fullName ? String(p.fullName).trim() : '';
+      if (doc) docSet[doc] = true;
+      if (name) nameSet[name] = true;
+    });
+
+    var docList = el('doctorSuggestions');
+    if (docList) {
+      docList.innerHTML = Object.keys(docSet)
+        .sort(function (a, b) { return a.localeCompare(b, 'uk'); })
+        .map(function (d) { return '<option value="' + utils.escapeHtml(d) + '"></option>'; })
+        .join('');
+    }
+
+    var nameList = el('patientNameSuggestions');
+    if (nameList) {
+      nameList.innerHTML = Object.keys(nameSet)
+        .sort(function (a, b) { return a.localeCompare(b, 'uk'); })
+        .map(function (n) { return '<option value="' + utils.escapeHtml(n) + '"></option>'; })
+        .join('');
+    }
+  }
+
+  function renderDoctorTable(doctors) {
+    var tbody = el('doctorTableBody');
+    if (!doctors || doctors.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">Немає даних. Імпортуйте файл Grid.xlsx або додайте пацієнта.</td></tr>';
+      return;
+    }
+
+    var html = '';
+    doctors.forEach(function (doc) {
+      var isSelected = ui.doctorFilter === doc.doctor;
+      html += '<tr class="' + (isSelected ? 'is-selected' : '') + '" data-doc="' + utils.escapeHtml(doc.doctor) + '">' +
+        '<td>' + utils.escapeHtml(doc.doctor) + '</td>' +
+        '<td class="num"><strong>' + doc.opvActive + ' / ' + doc.rhpActive + '</strong></td>' +
+        '<td class="num"><strong>' + doc.active + '</strong></td>' +
+        '<td class="num">' + doc.discharged + '</td>' +
+        '<td class="num">' + doc.totalBedDays + '</td>' +
+        '<td class="num">' + doc.avgBedDays + '</td>' +
+      '</tr>';
+    });
+    tbody.innerHTML = html;
+  }
+
+  function getFilteredAndSortedPatients(basePatients) {
+    var q = ui.search.trim().toLowerCase();
+    var list = basePatients.filter(function (p) {
+      if (ui.statusFilter === 'active' && p.status === 'discharged') return false;
+      if (ui.statusFilter === 'discharged' && p.status !== 'discharged') return false;
+
+      if (ui.doctorFilter) {
+        var docName = (p.doctor && p.doctor.trim()) ? p.doctor.trim() : 'Не вказано';
+        if (docName !== ui.doctorFilter) return false;
+      }
+
+      if (q) {
+        var hay = [
+          p.historyNo, p.historyNorm, p.fullName, p.doctor,
+          p.diagnosisMain, p.diagnosisSecondary, p.rank, p.unit, p.department
+        ].join(' ').toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+
+    list.sort(function (a, b) {
+      if (ui.sort === 'admission_desc') {
+        return (b.admissionDate || '').localeCompare(a.admissionDate || '') ||
+          (a.fullName || '').localeCompare(b.fullName || '', 'uk');
+      }
+      if (ui.sort === 'admission_asc') {
+        return (a.admissionDate || '').localeCompare(b.admissionDate || '') ||
+          (a.fullName || '').localeCompare(b.fullName || '', 'uk');
+      }
+      if (ui.sort === 'beddays_desc') {
+        var bda = utils.calculateBedDays(a, ui.referenceDate);
+        var bdb = utils.calculateBedDays(b, ui.referenceDate);
+        return (bdb === null ? -1 : bdb) - (bda === null ? -1 : bda);
+      }
+      if (ui.sort === 'doctor_asc') {
+        return (a.doctor || 'яяя').localeCompare(b.doctor || 'яяя', 'uk') ||
+          (a.fullName || '').localeCompare(b.fullName || '', 'uk');
+      }
+      return (a.fullName || '').localeCompare(b.fullName || '', 'uk');
+    });
+
+    return list;
+  }
+
+  function renderPatients(basePatients) {
+    var list = getFilteredAndSortedPatients(basePatients);
+    el('patientsCountHint').textContent = 'Показано: ' + list.length;
+
+    var tbody = el('patientTableBody');
+
+    if (list.length === 0) {
+      var msg = basePatients.length === 0
+        ? 'Пацієнтів ще немає. Натисніть «Імпорт Grid.xlsx».'
+        : 'За обраними фільтрами нічого не знайдено.';
+      tbody.innerHTML = '<tr><td colspan="11" class="empty-cell">' + msg + '</td></tr>';
+      return;
+    }
+
+    var tableHtml = '';
+
+    list.forEach(function (p) {
+      var bd = utils.calculateBedDays(p, ui.referenceDate);
+      var bdDisplay = bd === null ? '—' : bd;
+      var bdClass = (bd !== null && bd >= 21) ? 'beddays-pill beddays-pill--long' : 'beddays-pill';
+      var injDays = utils.calculateDaysSinceInjury(p, ui.referenceDate);
+      var injHtml = injDays !== null
+        ? '<span class="beddays-pill" title="Дата поранення: ' + utils.escapeHtml(utils.formatDateUA(p.injuryDate)) + '">' + injDays + ' дн.</span>'
+        : '—';
+      var isDischarged = p.status === 'discharged';
+      var deptBadgeClass = p.department === 'ОПВ' ? 'badge--opv' : 'badge--rhp';
+      var statusBadge = isDischarged
+        ? '<span class="badge badge--discharged">Виписаний</span>'
+        : '<span class="badge badge--active">Активний</span>';
+      var rankUnit = [p.rank, p.unit].filter(Boolean).join(' · ');
+      var opsCount = Array.isArray(p.operations) ? p.operations.length : 0;
+      var subMeta = rankUnit + (opsCount ? (rankUnit ? ' · ' : '') + 'Операцій: ' + opsCount : '');
+      var safeId = utils.escapeHtml(p.id);
+
+      tableHtml += '<tr>' +
+        '<td><strong>' + utils.escapeHtml(p.historyNo || '—') + '</strong></td>' +
+        '<td><div class="pt-name">' + utils.escapeHtml(p.fullName || '—') + '</div>' +
+          (subMeta ? '<div class="pt-meta">' + utils.escapeHtml(subMeta) + '</div>' : '') + '</td>' +
+        '<td><span class="badge ' + deptBadgeClass + '">' + utils.escapeHtml(p.department) + '</span></td>' +
+        '<td>' + utils.escapeHtml(p.doctor || '—') + '</td>' +
+        '<td>' + utils.escapeHtml(utils.formatDateUA(p.admissionDate) || '—') +
+          (p.deptAdmissionDate && p.deptAdmissionDate !== p.admissionDate
+            ? '<div class="pt-meta">відд.: ' + utils.escapeHtml(utils.formatDateUA(p.deptAdmissionDate)) + '</div>'
+            : '') + '</td>' +
+        '<td>' + utils.escapeHtml(isDischarged ? (utils.formatDateUA(p.dischargeDate) || '—') : '—') + '</td>' +
+        '<td class="num"><span class="' + bdClass + '">' + bdDisplay + '</span></td>' +
+        '<td class="num">' + injHtml + '</td>' +
+        '<td><div class="diag-cell" title="' + utils.escapeHtml(p.diagnosisMain || '') + '">' + utils.escapeHtml(p.diagnosisMain || '—') + '</div></td>' +
+        '<td>' + statusBadge + '</td>' +
+        '<td class="actions-col"><div class="row-actions">' +
+          (!isDischarged
+            ? '<button type="button" class="btn btn-secondary btn-sm" data-action="discharge" data-id="' + safeId + '">Виписати</button>'
+            : '') +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="edit" data-id="' + safeId + '">Редагувати</button>' +
+        '</div></td>' +
+      '</tr>';
+    });
+
+    tbody.innerHTML = tableHtml;
+  }
+
+  // ===== Імпорт Grid.xlsx =====
+  function handleGridFile(file) {
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function (ev) {
+      try {
+        var parsed = excel.parseGridWorkbook(ev.target.result);
+        if (parsed.totalRows === 0) {
+          showToast('У файлі Grid.xlsx не знайдено пацієнтів.', 'warning');
+          return;
+        }
+        ui.pendingGrid = parsed;
+        ui.pendingGridDept = parsed.detectedDepartment || (ui.department !== 'ALL' ? ui.department : 'РХП');
+        renderGridImportPreview();
+        openModal('gridImportModal');
+      } catch (err) {
+        showToast(err.message || 'Помилка читання Grid.xlsx', 'error');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function renderGridImportPreview() {
+    var parsed = ui.pendingGrid;
+    if (!parsed) return;
+    var dept = ui.pendingGridDept;
+    var diff = excel.diffGridImport(state, parsed.rows, dept);
+    var body = el('gridImportBody');
+
+    var detectedNote = parsed.detectedDepartment
+      ? ('Автоматично визначено: <strong>' + parsed.detectedDepartment + '</strong>')
+      : 'Не вдалося визначити автоматично — оберіть відділення вручну';
+
+    var html = '';
+    html += '<div class="dept-selector-row">' +
+      '<label for="gridDeptSelect"><strong>Відділення:</strong></label>' +
+      '<select id="gridDeptSelect" class="input select-sm">' +
+        '<option value="ОПВ"' + (dept === 'ОПВ' ? ' selected' : '') + '>ОПВ</option>' +
+        '<option value="РХП"' + (dept === 'РХП' ? ' selected' : '') + '>РХП</option>' +
+      '</select>' +
+      '<span class="section-hint">' + detectedNote + '</span>' +
+    '</div>';
+
+    if (parsed.vcMappedToRank) {
+      html += '<div class="info-banner">Колонка <strong>В\\Ч</strong> у цьому Grid.xlsx містить військові звання — її автоматично буде перенесено в поле <strong>Звання</strong> (поле в/ч залишиться для ручного вводу).</div>';
+    }
+
+    html += '<div class="preview-stats">' +
+      '<div class="preview-stat preview-stat--add"><strong>' + diff.added.length + '</strong><span>Нові пацієнти</span></div>' +
+      '<div class="preview-stat"><strong>' + diff.updated.length + '</strong><span>Оновляться (вже активні)</span></div>' +
+      '<div class="preview-stat"><strong>' + diff.reactivated.length + '</strong><span>Повернулись</span></div>' +
+      '<div class="preview-stat preview-stat--miss"><strong>' + diff.missingActive.length + '</strong><span>Зникли зі списку</span></div>' +
+    '</div>';
+
+    html += '<label class="checkbox-row">' +
+      '<input type="checkbox" id="gridUpdateExistingChk" checked>' +
+      '<span>Оновлювати дані з МІС (лікар, діагноз, дати, звання) у вже існуючих активних пацієнтів — <strong>ручні поля (в/ч, операції, дата поранення) збережуться</strong></span>' +
+    '</label>';
+
+    if (diff.added.length > 0) {
+      html += '<div class="preview-box"><h4>Нові пацієнти (' + diff.added.length + '):</h4><ul class="mini-list">';
+      diff.added.slice(0, 15).forEach(function (r) {
+        html += '<li><strong>' + utils.escapeHtml(r.historyNo || '—') + '</strong> · ' +
+          utils.escapeHtml(r.fullName) + ' · ' + utils.escapeHtml(r.doctor || 'лікар не вказаний') +
+          (r.rank ? ' (' + utils.escapeHtml(r.rank) + ')' : '') + '</li>';
+      });
+      if (diff.added.length > 15) {
+        html += '<li>…та ще ' + (diff.added.length - 15) + ' пацієнтів</li>';
+      }
+      html += '</ul></div>';
+    }
+
+    if (diff.missingActive.length > 0) {
+      html += '<div class="preview-box preview-box--warn">' +
+        '<h4>Зникли зі свіжого Grid.xlsx (' + diff.missingActive.length + ') — позначити як виписаних?</h4>' +
+        '<div class="form-grid">' +
+          '<div class="form-field"><label for="gridDischargeDate">Дата виписки</label>' +
+            '<input type="date" id="gridDischargeDate" class="input" value="' + utils.escapeHtml(utils.todayISO()) + '"></div>' +
+          '<div class="form-field"><label for="gridDischargeReason">Причина / куди</label>' +
+            '<input type="text" id="gridDischargeReason" class="input" placeholder="напр. Виписано / ВЛК / Перевід"></div>' +
+        '</div>' +
+        '<div style="margin-top:8px"><button type="button" class="btn btn-ghost btn-sm" id="toggleAllMissingBtn">Зняти/обрати всі</button></div>' +
+        '<div class="missing-list">';
+      diff.missingActive.forEach(function (pt) {
+        html += '<label class="missing-item">' +
+          '<input type="checkbox" class="missing-chk" value="' + utils.escapeHtml(pt.id) + '" checked>' +
+          '<span><strong>' + utils.escapeHtml(pt.historyNo || '—') + '</strong> · ' +
+          utils.escapeHtml(pt.fullName) + ' · ' + utils.escapeHtml(pt.doctor || '—') + '</span>' +
+        '</label>';
+      });
+      html += '</div></div>';
+    }
+
+    body.innerHTML = html;
+
+    var deptSelect = el('gridDeptSelect');
+    if (deptSelect) {
+      deptSelect.addEventListener('change', function () {
+        ui.pendingGridDept = deptSelect.value;
+        renderGridImportPreview();
+      });
+    }
+
+    var toggleBtn = el('toggleAllMissingBtn');
+    if (toggleBtn) {
+      toggleBtn.addEventListener('click', function () {
+        var chks = body.querySelectorAll('.missing-chk');
+        var anyUnchecked = false;
+        chks.forEach(function (c) { if (!c.checked) anyUnchecked = true; });
+        chks.forEach(function (c) { c.checked = anyUnchecked; });
+      });
+    }
+  }
+
+  function confirmGridImport() {
+    if (!ui.pendingGrid) return;
+    var dept = ui.pendingGridDept;
+    var diff = excel.diffGridImport(state, ui.pendingGrid.rows, dept);
+    var updateExistingChk = el('gridUpdateExistingChk');
+    var updateExisting = updateExistingChk ? updateExistingChk.checked : true;
+
+    var markMissingIds = [];
+    document.querySelectorAll('#gridImportBody .missing-chk:checked').forEach(function (c) {
+      markMissingIds.push(c.value);
+    });
+    var dDateEl = el('gridDischargeDate');
+    var dReasonEl = el('gridDischargeReason');
+
+    var result = excel.applyGridImport(state, diff, {
+      targetDepartment: dept,
+      updateExisting: updateExisting,
+      reactivate: true,
+      markMissingIds: markMissingIds,
+      dischargeDate: dDateEl ? dDateEl.value : utils.todayISO(),
+      dischargeReason: dReasonEl ? dReasonEl.value.trim() : ''
+    });
+
+    state = result.state;
+    ui.pendingGrid = null;
+    closeModal('gridImportModal');
+    saveState(true);
+
+    var s = result.summary;
+    showToast(
+      dept + ': додано ' + s.added + ', оновлено ' + s.updated +
+      (s.reactivated ? ', повернуто ' + s.reactivated : '') +
+      (s.discharged ? ', виписано ' + s.discharged : ''),
+      'success'
+    );
+  }
+
+  // ===== Імпорт Пацієнти.xlsx =====
+  function handlePatientsFile(file) {
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function (ev) {
+      try {
+        var parsed = excel.parsePatientsWorkbook(ev.target.result);
+        ui.pendingPatients = parsed;
+        renderPatientsImportPreview();
+        openModal('patientsImportModal');
+      } catch (err) {
+        showToast(err.message || 'Помилка читання Пацієнти.xlsx', 'error');
+      }
+    };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function renderPatientsImportPreview() {
+    var parsed = ui.pendingPatients;
+    if (!parsed) return;
+    var body = el('patientsImportBody');
+
+    if (parsed.totalRows === 0) {
+      body.innerHTML = '<div class="info-banner">Файл має заголовки, але не містить рядків із пацієнтами (0 записів).</div>';
+      el('confirmPatientsImportBtn').disabled = true;
+      return;
+    }
+
+    el('confirmPatientsImportBtn').disabled = false;
+    var defaultDept = ui.department !== 'ALL' ? ui.department : 'РХП';
+    var html = '<p class="modal-lead">Знайдено записів: <strong>' + parsed.totalRows + '</strong></p>';
+
+    if (parsed.hasDeptSheets) {
+      html += '<div class="info-banner">У файлі виявлено аркуші <strong>ОПВ / РХП</strong> — відділення буде визначено автоматично по назві аркуша.</div>';
+    } else {
+      html += '<div class="form-field">' +
+        '<label for="patientsFallbackDept">До якого відділення імпортувати записи?</label>' +
+        '<select id="patientsFallbackDept" class="input">' +
+          '<option value="ОПВ"' + (defaultDept === 'ОПВ' ? ' selected' : '') + '>ОПВ</option>' +
+          '<option value="РХП"' + (defaultDept === 'РХП' ? ' selected' : '') + '>РХП</option>' +
+        '</select>' +
+      '</div>';
+    }
+    html += '<p class="section-hint">Існуючі пацієнти з таким самим ІХ № будуть обʼєднані (ручні поля та операції збережуться і доповняться).</p>';
+    body.innerHTML = html;
+  }
+
+  function confirmPatientsImport() {
+    if (!ui.pendingPatients || ui.pendingPatients.totalRows === 0) return;
+    var sel = el('patientsFallbackDept');
+    var dept = sel ? sel.value : 'РХП';
+    var res = excel.applyPatientsImport(state, ui.pendingPatients, dept);
+    state = res.state;
+    ui.pendingPatients = null;
+    closeModal('patientsImportModal');
+    saveState(true);
+    showToast('Імпорт завершено: додано ' + res.summary.added + ', оновлено ' + res.summary.updated, 'success');
+  }
+
+  // ===== Додавання / редагування пацієнта =====
+  function openPatientEditor(patientId) {
+    ui.editingPatientId = patientId || null;
+    var p = patientId ? state.patients[patientId] : null;
+    el('patientEditTitle').textContent = p ? ('Редагувати: ' + p.fullName) : 'Новий пацієнт';
+    el('deletePatientBtn').classList.toggle('hidden', !p);
+
+    el('ptDepartment').value = p ? p.department : (ui.department !== 'ALL' ? ui.department : 'РХП');
+    el('ptHistoryNo').value = p ? (p.historyNo || '') : '';
+    el('ptFullName').value = p ? (p.fullName || '') : '';
+    el('ptDoctor').value = p ? (p.doctor || '') : '';
+    el('ptRank').value = p ? (p.rank || '') : '';
+    el('ptUnit').value = p ? (p.unit || '') : '';
+    el('ptBirthDate').value = p ? (p.birthDate || '') : '';
+    el('ptAdmissionDate').value = p ? (p.admissionDate || '') : utils.todayISO();
+    el('ptDeptAdmissionDate').value = p ? (p.deptAdmissionDate || '') : '';
+    el('ptStatus').value = p ? (p.status || 'active') : 'active';
+    el('ptDischargeDate').value = p ? (p.dischargeDate || '') : '';
+    el('ptInjuryDate').value = p ? (p.injuryDate || '') : '';
+    el('ptDischargeReason').value = p ? (p.dischargeReason || '') : '';
+    el('ptDiagnosisMain').value = p ? (p.diagnosisMain || '') : '';
+    el('ptDiagnosisSecondary').value = p ? (p.diagnosisSecondary || '') : '';
+    el('ptComplications').value = p ? (p.complications || '') : '';
+    el('ptNotes').value = p ? (p.notes || '') : '';
+
+    var opsContainer = el('operationsList');
+    opsContainer.innerHTML = '';
+    var ops = (p && Array.isArray(p.operations)) ? p.operations : [];
+    ops.forEach(function (op) { appendOperationRow(op); });
+
+    updateAutocompleteLists();
+    openModal('patientEditModal');
+  }
+
+  function appendOperationRow(op) {
+    var container = el('operationsList');
+    if (container.children.length >= 10) {
+      showToast('Максимум 10 операцій на пацієнта (згідно з шаблоном Пацієнти.xlsx).', 'warning');
+      return;
+    }
+    var data = op || { date: '', time: '', name: '', duration: '' };
+    var row = document.createElement('div');
+    row.className = 'op-row';
+    row.innerHTML =
+      '<div class="form-field"><label>Дата</label><input type="date" class="input op-date" value="' + utils.escapeHtml(data.date || '') + '"></div>' +
+      '<div class="form-field"><label>Час</label><input type="time" class="input op-time" value="' + utils.escapeHtml(data.time || '') + '"></div>' +
+      '<div class="form-field"><label>Назва операції</label><input type="text" class="input op-name" placeholder="Опис" value="' + utils.escapeHtml(data.name || '') + '"></div>' +
+      '<div class="form-field"><label>Тривалість</label><input type="text" class="input op-duration" placeholder="хв" value="' + utils.escapeHtml(data.duration || '') + '"></div>' +
+      '<button type="button" class="btn btn-danger-outline btn-sm op-remove" title="Видалити">×</button>';
+    row.querySelector('.op-remove').addEventListener('click', function () {
+      container.removeChild(row);
+    });
+    container.appendChild(row);
+  }
+
+  function handleSavePatient(ev) {
+    ev.preventDefault();
+    var dept = el('ptDepartment').value;
+    var historyNo = el('ptHistoryNo').value.trim();
+    var fullName = el('ptFullName').value.trim();
+    var birthDate = el('ptBirthDate').value;
+    if (!fullName || !historyNo) {
+      showToast('Заповніть обовʼязкові поля: ІХ № та ПІП.', 'error');
+      return;
+    }
+
+    var ops = [];
+    document.querySelectorAll('#operationsList .op-row').forEach(function (row) {
+      var op = {
+        date: row.querySelector('.op-date').value,
+        time: row.querySelector('.op-time').value,
+        name: row.querySelector('.op-name').value.trim(),
+        duration: row.querySelector('.op-duration').value.trim()
+      };
+      if (op.date || op.time || op.name || op.duration) ops.push(op);
+    });
+
+    var status = el('ptStatus').value;
+    var dischargeDate = el('ptDischargeDate').value;
+    if (status === 'discharged' && !dischargeDate) {
+      dischargeDate = utils.todayISO();
+    }
+    if (status === 'active') {
+      dischargeDate = '';
+    }
+
+    var nowIso = new Date().toISOString();
+    var newId = utils.makePatientId(dept, historyNo, fullName, birthDate);
+    var oldId = ui.editingPatientId;
+    var prev = oldId ? state.patients[oldId] : null;
+
+    var record = {
+      id: newId,
+      department: dept,
+      historyNo: historyNo,
+      historyNorm: utils.normalizeHistoryNo(historyNo),
+      fullName: fullName,
+      sex: prev ? (prev.sex || '') : '',
+      birthDate: birthDate,
+      address: prev ? (prev.address || '') : '',
+      place: prev ? (prev.place || '') : '',
+      doctor: el('ptDoctor').value.trim(),
+      misStatus: prev ? (prev.misStatus || '') : '',
+      admissionDate: el('ptAdmissionDate').value,
+      admissionTime: prev ? (prev.admissionTime || '') : '',
+      deptAdmissionDate: el('ptDeptAdmissionDate').value,
+      dischargeDate: dischargeDate,
+      dischargeReason: el('ptDischargeReason').value.trim(),
+      status: status,
+      unit: el('ptUnit').value.trim(),
+      rank: el('ptRank').value.trim(),
+      diagnosisMain: el('ptDiagnosisMain').value.trim(),
+      diagnosisSecondary: el('ptDiagnosisSecondary').value.trim(),
+      complications: el('ptComplications').value.trim(),
+      injuryDate: el('ptInjuryDate').value,
+      operations: ops,
+      notes: el('ptNotes').value.trim(),
+      source: prev ? prev.source : 'manual',
+      createdAt: prev ? (prev.createdAt || nowIso) : nowIso,
+      updatedAt: nowIso
+    };
+
+    if (oldId && oldId !== newId) {
+      delete state.patients[oldId];
+      state.deletedIds[oldId] = nowIso;
+    }
+    if (state.deletedIds[newId]) delete state.deletedIds[newId];
+    state.patients[newId] = record;
+    state.revision = (state.revision || 0) + 1;
+    state.updatedAt = nowIso;
+
+    closeModal('patientEditModal');
+    saveState(true);
+    showToast('Збережено: ' + fullName, 'success');
+  }
+
+  function handleDeletePatient() {
+    var id = ui.editingPatientId;
+    if (!id || !state.patients[id]) return;
+    var name = state.patients[id].fullName;
+    if (!window.confirm('Видалити пацієнта «' + name + '» з обліку?')) return;
+
+    var nowIso = new Date().toISOString();
+    delete state.patients[id];
+    state.deletedIds[id] = nowIso;
+    state.revision = (state.revision || 0) + 1;
+    state.updatedAt = nowIso;
+
+    closeModal('patientEditModal');
+    saveState(true);
+    showToast('Видалено: ' + name, 'warning');
+  }
+
+  // ===== Швидка виписка =====
+  function openDischargeModal(patientId) {
+    var p = state.patients[patientId];
+    if (!p) return;
+    ui.dischargePatientId = patientId;
+    el('dischargePatientName').textContent = p.fullName + ' (ІХ № ' + (p.historyNo || '—') + ')';
+    el('quickDischargeDate').value = utils.todayISO();
+    el('quickDischargeReason').value = p.dischargeReason || '';
+    openModal('dischargeModal');
+  }
+
+  function handleQuickDischarge(ev) {
+    ev.preventDefault();
+    var p = state.patients[ui.dischargePatientId];
+    if (!p) return;
+    var dDate = el('quickDischargeDate').value || utils.todayISO();
+    var nowIso = new Date().toISOString();
+    p.status = 'discharged';
+    p.dischargeDate = dDate;
+    p.dischargeReason = el('quickDischargeReason').value.trim();
+    p.updatedAt = nowIso;
+    state.revision = (state.revision || 0) + 1;
+    state.updatedAt = nowIso;
+
+    closeModal('dischargeModal');
+    saveState(true);
+    showToast('Виписано: ' + p.fullName, 'success');
+  }
+
+  // ===== Налаштування та резервні копії =====
+  function openSettingsModal() {
+    el('syncTokenInput').value = syncConfig.token || '';
+    el('syncPassphraseInput').value = syncConfig.passphrase || '';
+    el('syncGistIdInput').value = syncConfig.gistId || '';
+    el('syncAutoCheckbox').checked = syncConfig.autoSync !== false;
+    el('syncFeedback').classList.add('hidden');
+    el('pasteSetupArea').classList.add('hidden');
+
+    var count = Object.keys(state.patients || {}).length;
+    el('storageStatsHint').textContent =
+      'Локально записів: ' + count + ' · Ревізія: ' + (state.revision || 0) +
+      (state.updatedAt ? (' · Оновлено: ' + utils.formatDateTimeUA(state.updatedAt)) : '');
+    openModal('settingsModal');
+  }
+
+  function readSyncFormIntoConfig() {
+    syncConfig.token = el('syncTokenInput').value.trim();
+    syncConfig.passphrase = el('syncPassphraseInput').value;
+    syncConfig.gistId = el('syncGistIdInput').value.trim();
+    syncConfig.autoSync = el('syncAutoCheckbox').checked;
+    saveSyncConfig();
+  }
+
+  function copySetupCode() {
+    readSyncFormIntoConfig();
+    if (!syncConfig.token || !syncConfig.passphrase) {
+      showSyncFeedback('Спочатку вкажіть GitHub Token і пароль шифрування.', 'error');
+      return;
+    }
+    var code = crypto.encodeSetupCode(syncConfig);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).then(function () {
+        showToast('Код підключення скопійовано! Передайте його на телефон.', 'success');
+        showSyncFeedback('Код скопійовано у буфер обміну. На телефоні натисніть «Вставити код підключення».', 'ok');
+      }).catch(function () {
+        window.prompt('Скопіюйте цей код підключення:', code);
+      });
+    } else {
+      window.prompt('Скопіюйте цей код підключення:', code);
+    }
+  }
+
+  function applySetupCode() {
+    try {
+      var decoded = crypto.decodeSetupCode(el('pasteSetupInput').value);
+      el('syncTokenInput').value = decoded.token;
+      el('syncPassphraseInput').value = decoded.passphrase;
+      el('syncGistIdInput').value = decoded.gistId;
+      readSyncFormIntoConfig();
+      el('pasteSetupArea').classList.add('hidden');
+      el('pasteSetupInput').value = '';
+      showSyncFeedback('Код застосовано! Запускаю синхронізацію…', 'info');
+      runSync({ silent: false });
+    } catch (err) {
+      showSyncFeedback(err.message, 'error');
+    }
+  }
+
+  function exportJsonBackup() {
+    var blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = 'patients-backup-' + utils.todayISO() + '.json';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('JSON-копію збережено.', 'success');
+  }
+
+  function importJsonBackup(file) {
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function (ev) {
+      try {
+        var parsed = JSON.parse(ev.target.result);
+        state = utils.mergeStates(state, parsed);
+        saveState(true);
+        showToast('Резервну копію відновлено та обʼєднано.', 'success');
+        closeModal('settingsModal');
+      } catch (err) {
+        showToast('Помилка: файл резервної копії має невірний формат JSON.', 'error');
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function clearAllData() {
+    if (!window.confirm('Видалити ВСІ локальні дані пацієнтів на цьому пристрої? (Хмарний Gist не видаляється)')) return;
+    state = utils.createEmptyState();
+    saveState(false);
+    showToast('Локальні дані очищено.', 'warning');
+    closeModal('settingsModal');
+  }
+
+  // ===== Події =====
+  function bindEvents() {
+    // Вкладки відділень
+    document.querySelectorAll('.dept-tab').forEach(function (tab) {
+      tab.addEventListener('click', function () {
+        ui.department = tab.getAttribute('data-dept');
+        renderAll();
+      });
+    });
+
+    // Основні кнопки
+    el('importGridBtn').addEventListener('click', function () {
+      el('gridFileInput').value = '';
+      el('gridFileInput').click();
+    });
+    el('gridFileInput').addEventListener('change', function (e) {
+      handleGridFile(e.target.files[0]);
+    });
+
+    el('importPatientsBtn').addEventListener('click', function () {
+      el('patientsFileInput').value = '';
+      el('patientsFileInput').click();
+    });
+    el('patientsFileInput').addEventListener('change', function (e) {
+      handlePatientsFile(e.target.files[0]);
+    });
+
+    el('addPatientBtn').addEventListener('click', function () { openPatientEditor(null); });
+    el('exportExcelBtn').addEventListener('click', function () {
+      try {
+        var name = excel.exportToExcel(state, {
+          referenceDate: ui.referenceDate,
+          periodFrom: ui.periodFrom,
+          periodTo: ui.periodTo
+        });
+        showToast('Експортовано: ' + name, 'success');
+      } catch (err) {
+        showToast(err.message || 'Помилка експорту Excel', 'error');
+      }
+    });
+
+    el('confirmGridImportBtn').addEventListener('click', confirmGridImport);
+    el('confirmPatientsImportBtn').addEventListener('click', confirmPatientsImport);
+
+    // Дати
+    el('referenceDateInput').value = ui.referenceDate;
+    el('referenceDateInput').addEventListener('change', function (e) {
+      ui.referenceDate = e.target.value || utils.todayISO();
+      renderAll();
+    });
+    el('periodFromInput').addEventListener('change', function (e) {
+      ui.periodFrom = e.target.value || '';
+      renderAll();
+    });
+    el('periodToInput').addEventListener('change', function (e) {
+      ui.periodTo = e.target.value || '';
+      renderAll();
+    });
+    el('resetDatesBtn').addEventListener('click', function () {
+      ui.referenceDate = utils.todayISO();
+      ui.periodFrom = '';
+      ui.periodTo = '';
+      el('referenceDateInput').value = ui.referenceDate;
+      el('periodFromInput').value = '';
+      el('periodToInput').value = '';
+      renderAll();
+    });
+
+    // Фільтр лікаря
+    el('doctorTableBody').addEventListener('click', function (e) {
+      var tr = e.target.closest('tr[data-doc]');
+      if (!tr) return;
+      var doc = tr.getAttribute('data-doc');
+      if (ui.doctorFilter === doc) {
+        ui.doctorFilter = null;
+      } else {
+        ui.doctorFilter = doc;
+      }
+      renderAll();
+    });
+    el('clearDoctorFilterBtn').addEventListener('click', function () {
+      ui.doctorFilter = null;
+      renderAll();
+    });
+
+    // Пошук / статус / сортування
+    el('searchInput').addEventListener('input', function (e) {
+      ui.search = e.target.value || '';
+      renderAll();
+    });
+    el('statusFilterSelect').addEventListener('change', function (e) {
+      ui.statusFilter = e.target.value;
+      renderAll();
+    });
+    el('sortSelect').addEventListener('change', function (e) {
+      ui.sort = e.target.value;
+      renderAll();
+    });
+
+    // Дії у таблиці пацієнтів
+    function onPatientActionClick(e) {
+      var btn = e.target.closest('button[data-action]');
+      if (!btn) return;
+      var action = btn.getAttribute('data-action');
+      var id = btn.getAttribute('data-id');
+      if (action === 'edit') openPatientEditor(id);
+      else if (action === 'discharge') openDischargeModal(id);
+    }
+    el('patientTableBody').addEventListener('click', onPatientActionClick);
+
+    // Редагування пацієнта
+    el('patientEditForm').addEventListener('submit', handleSavePatient);
+    el('addOperationBtn').addEventListener('click', function () { appendOperationRow(); });
+    el('deletePatientBtn').addEventListener('click', handleDeletePatient);
+    el('ptStatus').addEventListener('change', function () {
+      if (el('ptStatus').value === 'discharged' && !el('ptDischargeDate').value) {
+        el('ptDischargeDate').value = utils.todayISO();
+      }
+    });
+
+    // Швидка виписка
+    el('dischargeForm').addEventListener('submit', handleQuickDischarge);
+
+    // Синхронізація та налаштування
+    el('openSettingsBtn').addEventListener('click', openSettingsModal);
+    el('syncStatusBtn').addEventListener('click', function () {
+      if (isSyncConfigured()) {
+        runSync({ silent: false });
+      } else {
+        openSettingsModal();
+      }
+    });
+    el('saveAndSyncBtn').addEventListener('click', function () {
+      readSyncFormIntoConfig();
+      runSync({ silent: false });
+    });
+    el('saveSyncOnlyBtn').addEventListener('click', function () {
+      readSyncFormIntoConfig();
+      showSyncFeedback('Налаштування збережено локально на цьому пристрої.', 'ok');
+      showToast('Налаштування синхронізації збережено.', 'success');
+    });
+    el('copySetupCodeBtn').addEventListener('click', copySetupCode);
+    el('togglePasteCodeBtn').addEventListener('click', function () {
+      el('pasteSetupArea').classList.toggle('hidden');
+    });
+    el('applySetupCodeBtn').addEventListener('click', applySetupCode);
+
+    el('exportJsonBackupBtn').addEventListener('click', exportJsonBackup);
+    el('importJsonBackupBtn').addEventListener('click', function () {
+      el('backupFileInput').value = '';
+      el('backupFileInput').click();
+    });
+    el('backupFileInput').addEventListener('change', function (e) {
+      importJsonBackup(e.target.files[0]);
+    });
+    el('clearAllDataBtn').addEventListener('click', clearAllData);
+
+    // Закриття модалок
+    document.querySelectorAll('[data-close-modal]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        closeModal(btn.getAttribute('data-close-modal'));
+      });
+    });
+    document.querySelectorAll('.modal-backdrop').forEach(function (backdrop) {
+      backdrop.addEventListener('click', function (e) {
+        if (e.target === backdrop) backdrop.classList.add('hidden');
+      });
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') {
+        document.querySelectorAll('.modal-backdrop').forEach(function (m) {
+          m.classList.add('hidden');
+        });
+      }
+    });
+  }
+
+  function registerServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    var proto = window.location.protocol;
+    var host = window.location.hostname;
+    if (proto === 'https:' || host === 'localhost' || host === '127.0.0.1') {
+      navigator.serviceWorker.register('./sw.js').catch(function (err) {
+        console.warn('Service Worker не зареєстровано:', err);
+      });
+    }
+  }
+
+  function init() {
+    bindEvents();
+    renderAll();
+    registerServiceWorker();
+
+    // Мʼяка автосинхронізація при відкритті, якщо вже налаштовано
+    if (isSyncConfigured() && syncConfig.autoSync) {
+      runSync({ silent: true });
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

@@ -1,0 +1,439 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f4c81">
+  <meta name="description" content="Локальний облік пацієнтів ОПВ та РХП, ліжко-днів і навантаження лікарів із зашифрованою синхронізацією між ПК і телефоном.">
+  <title>Облік пацієнтів — ОПВ та РХП</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./icon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <img src="./icon.svg" alt="" class="brand-icon" width="36" height="36">
+        <div>
+          <h1 class="brand-title">Облік пацієнтів</h1>
+          <div class="brand-subtitle">ОПВ та РХП · Локальна обробка · AES-256</div>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button type="button" id="syncStatusBtn" class="sync-pill sync-pill--idle" title="Синхронізація">
+          <span class="sync-dot"></span>
+          <span id="syncStatusText">Не налаштовано</span>
+        </button>
+        <button type="button" id="openSettingsBtn" class="btn btn-secondary btn-icon-label" title="Налаштування та синхронізація">
+          <span class="btn-icon" aria-hidden="true">⚙</span>
+          <span class="hide-xs">Синхронізація</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- Панель дій -->
+    <section class="action-bar card">
+      <div class="dept-tabs" role="tablist" aria-label="Вибір відділення">
+        <button type="button" class="dept-tab is-active" data-dept="ALL" role="tab" aria-selected="true">
+          Усі <span class="tab-badge" id="badgeAll">0</span>
+        </button>
+        <button type="button" class="dept-tab" data-dept="ОПВ" role="tab" aria-selected="false">
+          ОПВ <span class="tab-badge" id="badgeOPV">0</span>
+        </button>
+        <button type="button" class="dept-tab" data-dept="РХП" role="tab" aria-selected="false">
+          РХП <span class="tab-badge" id="badgeRHP">0</span>
+        </button>
+      </div>
+
+      <div class="primary-buttons">
+        <button type="button" id="importGridBtn" class="btn btn-primary">
+          <span aria-hidden="true">📥</span> Імпорт Grid.xlsx
+        </button>
+        <button type="button" id="importPatientsBtn" class="btn btn-secondary">
+          <span aria-hidden="true">📄</span> Імпорт Пацієнти
+        </button>
+        <button type="button" id="addPatientBtn" class="btn btn-secondary">
+          <span aria-hidden="true">➕</span> Додати
+        </button>
+        <button type="button" id="exportExcelBtn" class="btn btn-success">
+          <span aria-hidden="true">📊</span> Експорт Excel
+        </button>
+      </div>
+
+      <!-- Приховані file input -->
+      <input type="file" id="gridFileInput" accept=".xlsx,.xls,.csv" hidden>
+      <input type="file" id="patientsFileInput" accept=".xlsx,.xls,.csv" hidden>
+      <input type="file" id="backupFileInput" accept=".json,application/json" hidden>
+    </section>
+
+    <!-- Період, дата розрахунку та активні пацієнти -->
+    <section class="date-controls card">
+      <div class="date-group">
+        <label for="referenceDateInput">Дата розрахунку л/д</label>
+        <input type="date" id="referenceDateInput" class="input">
+      </div>
+      <div class="date-group">
+        <label for="periodFromInput">Період від</label>
+        <input type="date" id="periodFromInput" class="input">
+      </div>
+      <div class="date-group">
+        <label for="periodToInput">Період до</label>
+        <input type="date" id="periodToInput" class="input">
+      </div>
+      <div class="date-group date-group--actions">
+        <button type="button" id="resetDatesBtn" class="btn btn-ghost btn-sm">Скинути</button>
+      </div>
+      <div class="active-stat-inline">
+        <div class="active-stat-main">
+          <span class="active-stat-label">На лікуванні:</span>
+          <strong class="active-stat-value" id="kpiActive">0</strong>
+        </div>
+        <div class="active-stat-sub" id="kpiActiveSub">ОПВ: 0 · РХП: 0</div>
+      </div>
+      <div class="last-import-info" id="lastImportInfo"></div>
+    </section>
+
+    <!-- Навантаження лікарів -->
+    <section class="card section-card">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Навантаження лікарів</h2>
+          <p class="section-hint">Натисніть на лікаря, щоб відфільтрувати список пацієнтів</p>
+        </div>
+        <button type="button" id="clearDoctorFilterBtn" class="filter-chip hidden">
+          Лікар: <strong id="activeDoctorChipName"></strong> ×
+        </button>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table doctor-table">
+          <thead>
+            <tr>
+              <th>Лікуючий лікар</th>
+              <th class="num">ОПВ / РХП</th>
+              <th class="num">Активні</th>
+              <th class="num">Виписані</th>
+              <th class="num">Ліжко-дні</th>
+              <th class="num">Сер. л/д</th>
+            </tr>
+          </thead>
+          <tbody id="doctorTableBody">
+            <tr>
+              <td colspan="6" class="empty-cell">Немає даних. Імпортуйте файл Grid.xlsx або додайте пацієнта.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Список пацієнтів -->
+    <section class="card section-card">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Список пацієнтів</h2>
+          <p class="section-hint" id="patientsCountHint">Показано: 0</p>
+        </div>
+
+        <div class="list-filters">
+          <input type="search" id="searchInput" class="input search-input" placeholder="Пошук: ПІП, ІХ №, лікар, діагноз, звання…">
+          <select id="statusFilterSelect" class="input select-sm" aria-label="Фільтр за статусом">
+            <option value="active">Активні</option>
+            <option value="discharged">Виписані</option>
+            <option value="all">Усі</option>
+          </select>
+          <select id="sortSelect" class="input select-sm" aria-label="Сортування">
+            <option value="admission_desc">Поступлення (новіші)</option>
+            <option value="admission_asc">Поступлення (давніші)</option>
+            <option value="beddays_desc">Ліжко-дні (більше)</option>
+            <option value="name_asc">ПІП (А→Я)</option>
+            <option value="doctor_asc">Лікар (А→Я)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Таблиця пацієнтів -->
+      <div class="table-wrap">
+        <table class="data-table patient-table">
+          <thead>
+            <tr>
+              <th>ІХ №</th>
+              <th>ПІП / Звання</th>
+              <th>Відд.</th>
+              <th>Лікар</th>
+              <th>Поступлення</th>
+              <th>Виписка</th>
+              <th class="num">Л/д</th>
+              <th class="num">Після пор.</th>
+              <th>Діагноз</th>
+              <th>Статус</th>
+              <th class="actions-col">Дії</th>
+            </tr>
+          </thead>
+          <tbody id="patientTableBody">
+            <tr>
+              <td colspan="11" class="empty-cell">Пацієнтів ще немає. Натисніть «Імпорт Grid.xlsx».</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="app-footer">
+      Усі Excel-файли обробляються локально у вашому браузері. У хмару (приватний GitHub Gist) потрапляють лише зашифровані дані AES-256-GCM.
+    </footer>
+  </main>
+
+  <!-- Модальне вікно: Імпорт Grid.xlsx -->
+  <div class="modal-backdrop hidden" id="gridImportModal" role="dialog" aria-modal="true" aria-labelledby="gridImportTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="gridImportTitle">Попередній перегляд імпорту Grid.xlsx</h3>
+        <button type="button" class="modal-close" data-close-modal="gridImportModal" aria-label="Закрити">×</button>
+      </div>
+      <div class="modal-body" id="gridImportBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="gridImportModal">Скасувати</button>
+        <button type="button" class="btn btn-primary" id="confirmGridImportBtn">Застосувати імпорт</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальне вікно: Імпорт Пацієнти.xlsx -->
+  <div class="modal-backdrop hidden" id="patientsImportModal" role="dialog" aria-modal="true" aria-labelledby="patientsImportTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="patientsImportTitle">Імпорт таблиці Пацієнти.xlsx</h3>
+        <button type="button" class="modal-close" data-close-modal="patientsImportModal" aria-label="Закрити">×</button>
+      </div>
+      <div class="modal-body" id="patientsImportBody"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="patientsImportModal">Скасувати</button>
+        <button type="button" class="btn btn-primary" id="confirmPatientsImportBtn">Імпортувати</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальне вікно: Додавання / редагування пацієнта -->
+  <div class="modal-backdrop hidden" id="patientEditModal" role="dialog" aria-modal="true" aria-labelledby="patientEditTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="patientEditTitle">Пацієнт</h3>
+        <button type="button" class="modal-close" data-close-modal="patientEditModal" aria-label="Закрити">×</button>
+      </div>
+      <form id="patientEditForm">
+        <div class="modal-body">
+          <div class="form-grid">
+            <div class="form-field">
+              <label for="ptDepartment">Відділення *</label>
+              <select id="ptDepartment" class="input" required>
+                <option value="ОПВ">ОПВ</option>
+                <option value="РХП">РХП</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="ptHistoryNo">№ історії (ІХ №) *</label>
+              <input type="text" id="ptHistoryNo" class="input" placeholder="напр. 5194/Р" required>
+            </div>
+            <div class="form-field form-field--wide">
+              <label for="ptFullName">ПІП *</label>
+              <input type="text" id="ptFullName" class="input" list="patientNameSuggestions" autocomplete="off" placeholder="Прізвище Імʼя По батькові" required>
+              <datalist id="patientNameSuggestions"></datalist>
+            </div>
+            <div class="form-field">
+              <label for="ptDoctor">Лікуючий лікар</label>
+              <input type="text" id="ptDoctor" class="input" list="doctorSuggestions" autocomplete="off" placeholder="Прізвище І.П.">
+              <datalist id="doctorSuggestions"></datalist>
+            </div>
+            <div class="form-field">
+              <label for="ptRank">Звання</label>
+              <input type="text" id="ptRank" class="input" placeholder="напр. солдат">
+            </div>
+            <div class="form-field">
+              <label for="ptUnit">в/ч (місце роботи)</label>
+              <input type="text" id="ptUnit" class="input" placeholder="Вводиться вручну">
+            </div>
+            <div class="form-field">
+              <label for="ptBirthDate">Дата народження</label>
+              <input type="date" id="ptBirthDate" class="input">
+            </div>
+            <div class="form-field">
+              <label for="ptAdmissionDate">Дата поступлення (госпіталь)</label>
+              <input type="date" id="ptAdmissionDate" class="input">
+            </div>
+            <div class="form-field">
+              <label for="ptDeptAdmissionDate">Дата поступлення у відділення</label>
+              <input type="date" id="ptDeptAdmissionDate" class="input">
+            </div>
+            <div class="form-field">
+              <label for="ptStatus">Статус</label>
+              <select id="ptStatus" class="input">
+                <option value="active">Активний</option>
+                <option value="discharged">Виписаний</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label for="ptDischargeDate">Дата виписки</label>
+              <input type="date" id="ptDischargeDate" class="input">
+            </div>
+            <div class="form-field">
+              <label for="ptInjuryDate">Дата поранення</label>
+              <input type="date" id="ptInjuryDate" class="input">
+            </div>
+            <div class="form-field form-field--wide">
+              <label for="ptDischargeReason">Виписка (ВЛК) чи перевід</label>
+              <input type="text" id="ptDischargeReason" class="input" placeholder="напр. ВЛК / переведено / виписано">
+            </div>
+            <div class="form-field form-field--wide">
+              <label for="ptDiagnosisMain">Діагноз основний</label>
+              <textarea id="ptDiagnosisMain" class="input textarea" rows="2"></textarea>
+            </div>
+            <div class="form-field">
+              <label for="ptDiagnosisSecondary">Супутній діагноз</label>
+              <textarea id="ptDiagnosisSecondary" class="input textarea" rows="2"></textarea>
+            </div>
+            <div class="form-field">
+              <label for="ptComplications">Ускладнення</label>
+              <textarea id="ptComplications" class="input textarea" rows="2"></textarea>
+            </div>
+            <div class="form-field form-field--wide">
+              <label for="ptNotes">Примітки</label>
+              <input type="text" id="ptNotes" class="input">
+            </div>
+          </div>
+
+          <div class="ops-section">
+            <div class="ops-header">
+              <h4>Операції <span class="muted">(до 10)</span></h4>
+              <button type="button" id="addOperationBtn" class="btn btn-secondary btn-sm">+ Додати операцію</button>
+            </div>
+            <div id="operationsList" class="ops-list"></div>
+          </div>
+        </div>
+
+        <div class="modal-footer modal-footer--spread">
+          <button type="button" class="btn btn-danger-outline" id="deletePatientBtn">Видалити</button>
+          <div class="footer-right">
+            <button type="button" class="btn btn-secondary" data-close-modal="patientEditModal">Скасувати</button>
+            <button type="submit" class="btn btn-primary">Зберегти</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Модальне вікно: Швидка виписка -->
+  <div class="modal-backdrop hidden" id="dischargeModal" role="dialog" aria-modal="true" aria-labelledby="dischargeTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3 id="dischargeTitle">Виписати пацієнта</h3>
+        <button type="button" class="modal-close" data-close-modal="dischargeModal" aria-label="Закрити">×</button>
+      </div>
+      <form id="dischargeForm">
+        <div class="modal-body">
+          <p class="modal-lead" id="dischargePatientName"></p>
+          <div class="form-field">
+            <label for="quickDischargeDate">Дата виписки *</label>
+            <input type="date" id="quickDischargeDate" class="input" required>
+          </div>
+          <div class="form-field">
+            <label for="quickDischargeReason">Виписка (ВЛК) чи перевід</label>
+            <input type="text" id="quickDischargeReason" class="input" placeholder="напр. Виписано / ВЛК / Перевід">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-close-modal="dischargeModal">Скасувати</button>
+          <button type="submit" class="btn btn-primary">Підтвердити виписку</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Модальне вікно: Синхронізація та налаштування -->
+  <div class="modal-backdrop hidden" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="settingsTitle">Зашифрована синхронізація (ПК ↔ Телефон)</h3>
+        <button type="button" class="modal-close" data-close-modal="settingsModal" aria-label="Закрити">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="info-banner">
+          Дані шифруються у браузері алгоритмом <strong>AES-256-GCM</strong> (ключ формується через PBKDF2-SHA256) і зберігаються у вашому <strong>приватному GitHub Gist</strong>. На сервер не потрапляє жодне прізвище у відкритому вигляді.
+        </div>
+
+        <div class="form-grid">
+          <div class="form-field form-field--wide">
+            <label for="syncTokenInput">GitHub Personal Access Token (право <code>gist</code>)</label>
+            <input type="password" id="syncTokenInput" class="input" autocomplete="off" placeholder="ghp_... або github_pat_...">
+          </div>
+          <div class="form-field">
+            <label for="syncPassphraseInput">Пароль шифрування (однаковий на ПК і телефоні)</label>
+            <input type="password" id="syncPassphraseInput" class="input" autocomplete="off" placeholder="Мінімум 4 символи">
+          </div>
+          <div class="form-field">
+            <label for="syncGistIdInput">Gist ID <span class="muted">(необовʼязково, заповниться сам)</span></label>
+            <input type="text" id="syncGistIdInput" class="input" placeholder="Створиться автоматично">
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="syncAutoCheckbox">
+          <span>Автоматично синхронізувати після кожної зміни (через 1.5 с)</span>
+        </label>
+
+        <div class="settings-actions">
+          <button type="button" id="saveAndSyncBtn" class="btn btn-primary">Перевірити та синхронізувати</button>
+          <button type="button" id="saveSyncOnlyBtn" class="btn btn-secondary">Лише зберегти налаштування</button>
+        </div>
+
+        <div id="syncFeedback" class="sync-feedback hidden"></div>
+
+        <hr class="divider">
+
+        <div class="setup-code-block">
+          <h4>Швидке перенесення на телефон</h4>
+          <p class="section-hint">Скопіюйте код на компʼютері й вставте його на телефоні (містить токен, Gist ID і пароль).</p>
+          <div class="setup-code-controls">
+            <button type="button" id="copySetupCodeBtn" class="btn btn-secondary btn-sm">Скопіювати код підключення</button>
+            <button type="button" id="togglePasteCodeBtn" class="btn btn-ghost btn-sm">Вставити код підключення</button>
+          </div>
+          <div id="pasteSetupArea" class="paste-area hidden">
+            <textarea id="pasteSetupInput" class="input textarea" rows="3" placeholder="Вставте код PATSYNC1:..."></textarea>
+            <button type="button" id="applySetupCodeBtn" class="btn btn-primary btn-sm">Застосувати код</button>
+          </div>
+        </div>
+
+        <hr class="divider">
+
+        <div class="backup-block">
+          <h4>Локальні резервні копії та очищення</h4>
+          <div class="backup-actions">
+            <button type="button" id="exportJsonBackupBtn" class="btn btn-secondary btn-sm">Зберегти JSON-копію</button>
+            <button type="button" id="importJsonBackupBtn" class="btn btn-secondary btn-sm">Відновити з JSON</button>
+            <button type="button" id="clearAllDataBtn" class="btn btn-danger-outline btn-sm">Очистити локальні дані</button>
+          </div>
+          <p class="section-hint" id="storageStatsHint"></p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="settingsModal">Закрити</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Сповіщення (toast) -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <!-- Залежності (класичні скрипти для підтримки file:// та GitHub Pages) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script defer src="./js/utils.js"></script>
+  <script defer src="./js/crypto.js"></script>
+  <script defer src="./js/excel.js"></script>
+  <script defer src="./js/sync.js"></script>
+  <script defer src="./js/app.js"></script>
+</body>
+</html>
