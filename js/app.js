@@ -7,9 +7,12 @@
   var excel = App.excel;
   var sync = App.sync;
 
+  var PREFS_KEY = 'patient_registry_prefs_v1';
+
   // Стан інтерфейсу
   var state = loadState();
   var syncConfig = loadSyncConfig();
+  var prefs = loadPrefs();
   var ui = {
     department: 'ALL',
     doctorFilter: null,
@@ -906,12 +909,124 @@
     reader.readAsText(file);
   }
 
+  function loadPrefs() {
+    var def = { theme: 'light', fontSize: 'md', density: 'normal' };
+    try {
+      var raw = localStorage.getItem(PREFS_KEY);
+      if (raw) return Object.assign(def, JSON.parse(raw) || {});
+    } catch (err) {
+      // ignore
+    }
+    return def;
+  }
+
+  function savePrefs() {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    } catch (err) {
+      // ignore
+    }
+    applyPrefs();
+  }
+
+  function applyPrefs() {
+    var root = document.documentElement;
+    root.setAttribute('data-theme', prefs.theme || 'light');
+    root.setAttribute('data-font-size', prefs.fontSize || 'md');
+    root.setAttribute('data-density', prefs.density || 'normal');
+
+    var toggleBtn = el('themeToggleBtn');
+    if (toggleBtn) {
+      var isDark = prefs.theme === 'dark';
+      toggleBtn.textContent = isDark ? '☀️' : '🌙';
+      toggleBtn.title = isDark ? 'Увімкнути світлу тему (День)' : 'Увімкнути темну тему (Ніч)';
+    }
+
+    var metaTheme = el('themeColorMeta');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', prefs.theme === 'dark' ? '#0f172a' : '#0f4c81');
+    }
+
+    document.querySelectorAll('.seg-group[data-pref-group]').forEach(function (grp) {
+      var key = grp.getAttribute('data-pref-group');
+      grp.querySelectorAll('.seg-btn[data-pref-value]').forEach(function (btn) {
+        btn.classList.toggle('is-active', btn.getAttribute('data-pref-value') === prefs[key]);
+      });
+    });
+  }
+
+  function openClearDbModal() {
+    var allIds = Object.keys(state.patients || {});
+    var opvCount = 0;
+    var rhpCount = 0;
+    allIds.forEach(function (id) {
+      var p = state.patients[id];
+      if (!p) return;
+      if (p.department === 'ОПВ') opvCount++;
+      else if (p.department === 'РХП') rhpCount++;
+    });
+
+    el('clearDbSummary').textContent =
+      'Зараз у базі: ' + allIds.length + ' записів (ОПВ: ' + opvCount + ', РХП: ' + rhpCount + ').';
+
+    var deptBtn = el('clearDeptBtn');
+    if (ui.department !== 'ALL') {
+      var dCount = ui.department === 'ОПВ' ? opvCount : rhpCount;
+      deptBtn.textContent = 'Очистити лише ' + ui.department + ' (' + dCount + ')';
+      deptBtn.classList.remove('hidden');
+      deptBtn.disabled = dCount === 0;
+    } else {
+      deptBtn.classList.add('hidden');
+    }
+
+    el('clearAllDbConfirmBtn').disabled = allIds.length === 0;
+    openModal('clearDbModal');
+  }
+
+  function clearDepartmentData(dept) {
+    if (!dept || dept === 'ALL') return;
+    if (!window.confirm('Видалити ВСІХ пацієнтів відділення ' + dept + '?')) return;
+
+    var nowIso = new Date().toISOString();
+    var removed = 0;
+    Object.keys(state.patients || {}).forEach(function (id) {
+      var p = state.patients[id];
+      if (p && p.department === dept) {
+        delete state.patients[id];
+        state.deletedIds[id] = nowIso;
+        removed++;
+      }
+    });
+    state.lastImports[dept] = null;
+    state.revision = (state.revision || 0) + 1;
+    state.updatedAt = nowIso;
+
+    closeModal('clearDbModal');
+    saveState(true);
+    showToast('Очищено ' + dept + ': видалено ' + removed + ' записів.', 'warning');
+  }
+
   function clearAllData() {
-    if (!window.confirm('Видалити ВСІ локальні дані пацієнтів на цьому пристрої? (Хмарний Gist не видаляється)')) return;
-    state = utils.createEmptyState();
-    saveState(false);
-    showToast('Локальні дані очищено.', 'warning');
+    if (!window.confirm('Видалити ВСЮ базу пацієнтів (ОПВ + РХП) на цьому пристрої та у хмарі при синхронізації?')) return;
+
+    var nowIso = new Date().toISOString();
+    Object.keys(state.patients || {}).forEach(function (id) {
+      state.deletedIds[id] = nowIso;
+    });
+    state.patients = {};
+    state.clearedAt = nowIso;
+    state.lastImports = { 'ОПВ': null, 'РХП': null };
+    state.revision = (state.revision || 0) + 1;
+    state.updatedAt = nowIso;
+
+    closeModal('clearDbModal');
     closeModal('settingsModal');
+    saveState(false);
+    showToast('Базу повністю очищено.', 'warning');
+
+    if (isSyncConfigured()) {
+      runSync({ silent: false });
+    }
   }
 
   // ===== Події =====
@@ -1069,7 +1184,34 @@
     el('backupFileInput').addEventListener('change', function (e) {
       importJsonBackup(e.target.files[0]);
     });
-    el('clearAllDataBtn').addEventListener('click', clearAllData);
+    el('clearAllDataBtn').addEventListener('click', function () {
+      closeModal('settingsModal');
+      openClearDbModal();
+    });
+    el('openClearDbBtn').addEventListener('click', openClearDbModal);
+    el('clearDeptBtn').addEventListener('click', function () {
+      clearDepartmentData(ui.department);
+    });
+    el('clearAllDbConfirmBtn').addEventListener('click', clearAllData);
+
+    // Тема та вигляд
+    el('themeToggleBtn').addEventListener('click', function () {
+      prefs.theme = prefs.theme === 'dark' ? 'light' : 'dark';
+      savePrefs();
+    });
+    el('openAppearanceBtn').addEventListener('click', function () {
+      applyPrefs();
+      openModal('appearanceModal');
+    });
+    document.querySelectorAll('.seg-group[data-pref-group]').forEach(function (grp) {
+      var key = grp.getAttribute('data-pref-group');
+      grp.querySelectorAll('.seg-btn[data-pref-value]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          prefs[key] = btn.getAttribute('data-pref-value');
+          savePrefs();
+        });
+      });
+    });
 
     // Закриття модалок
     document.querySelectorAll('[data-close-modal]').forEach(function (btn) {
@@ -1103,6 +1245,7 @@
   }
 
   function init() {
+    applyPrefs();
     bindEvents();
     renderAll();
     registerServiceWorker();

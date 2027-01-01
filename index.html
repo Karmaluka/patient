@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f4c81">
+  <meta name="theme-color" content="#0f4c81" id="themeColorMeta">
   <meta name="description" content="Локальний облік пацієнтів ОПВ та РХП, ліжко-днів і навантаження лікарів із зашифрованою синхронізацією між ПК і телефоном.">
   <title>Облік пацієнтів — ОПВ та РХП</title>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="apple-touch-icon" href="./icon.svg">
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=2">
 </head>
 <body>
   <header class="app-header">
@@ -23,6 +23,13 @@
       </div>
 
       <div class="header-actions">
+        <button type="button" id="themeToggleBtn" class="btn btn-secondary btn-icon-only" title="Перемкнути тему (День / Ніч)" aria-label="Перемкнути тему">
+          <span aria-hidden="true">🌙</span>
+        </button>
+        <button type="button" id="openAppearanceBtn" class="btn btn-secondary btn-icon-label" title="Налаштування вигляду (тема, шрифт, щільність)">
+          <span class="btn-icon" aria-hidden="true">Аа</span>
+          <span class="hide-xs">Вигляд</span>
+        </button>
         <button type="button" id="syncStatusBtn" class="sync-pill sync-pill--idle" title="Синхронізація">
           <span class="sync-dot"></span>
           <span id="syncStatusText">Не налаштовано</span>
@@ -62,6 +69,9 @@
         </button>
         <button type="button" id="exportExcelBtn" class="btn btn-success">
           <span aria-hidden="true">📊</span> Експорт Excel
+        </button>
+        <button type="button" id="openClearDbBtn" class="btn btn-danger-outline" title="Очистити базу пацієнтів">
+          <span aria-hidden="true">🗑</span> <span class="hide-xs">Очистити</span>
         </button>
       </div>
 
@@ -425,15 +435,77 @@
     </div>
   </div>
 
+  <!-- Модальне вікно: Вигляд (тема, шрифт, щільність) -->
+  <div class="modal-backdrop hidden" id="appearanceModal" role="dialog" aria-modal="true" aria-labelledby="appearanceTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3 id="appearanceTitle">Налаштування вигляду</h3>
+        <button type="button" class="modal-close" data-close-modal="appearanceModal" aria-label="Закрити">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label>Тема оформлення</label>
+          <div class="seg-group" data-pref-group="theme">
+            <button type="button" class="seg-btn" data-pref-value="light">☀️ День</button>
+            <button type="button" class="seg-btn" data-pref-value="dark">🌙 Ніч</button>
+          </div>
+        </div>
+        <div class="form-field">
+          <label>Розмір тексту</label>
+          <div class="seg-group" data-pref-group="fontSize">
+            <button type="button" class="seg-btn" data-pref-value="sm">Малий</button>
+            <button type="button" class="seg-btn" data-pref-value="md">Звичайний</button>
+            <button type="button" class="seg-btn" data-pref-value="lg">Великий</button>
+            <button type="button" class="seg-btn" data-pref-value="xl">Дуже великий</button>
+          </div>
+        </div>
+        <div class="form-field">
+          <label>Щільність таблиці</label>
+          <div class="seg-group" data-pref-group="density">
+            <button type="button" class="seg-btn" data-pref-value="compact">Компактна</button>
+            <button type="button" class="seg-btn" data-pref-value="normal">Звичайна</button>
+            <button type="button" class="seg-btn" data-pref-value="comfortable">Простора</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" data-close-modal="appearanceModal">Готово</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модальне вікно: Очистити базу -->
+  <div class="modal-backdrop hidden" id="clearDbModal" role="dialog" aria-modal="true" aria-labelledby="clearDbTitle">
+    <div class="modal modal-sm">
+      <div class="modal-header">
+        <h3 id="clearDbTitle">Очищення бази пацієнтів</h3>
+        <button type="button" class="modal-close" data-close-modal="clearDbModal" aria-label="Закрити">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="info-banner info-banner--warn">
+          Увага! Видалені записи буде також очищено у хмарі (GitHub Gist) при наступній синхронізації. За потреби спочатку зробіть <strong>Експорт Excel</strong> або <strong>JSON-копію</strong>.
+        </div>
+        <p class="section-hint" id="clearDbSummary"></p>
+        <div class="clear-db-options">
+          <button type="button" id="clearDeptBtn" class="btn btn-secondary hidden"></button>
+          <button type="button" id="clearAllDbConfirmBtn" class="btn btn-danger">Очистити ВСЮ базу (ОПВ + РХП)</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-close-modal="clearDbModal">Скасувати</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Сповіщення (toast) -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <!-- Залежності (класичні скрипти для підтримки file:// та GitHub Pages) -->
   <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script defer src="./js/utils.js"></script>
-  <script defer src="./js/crypto.js"></script>
-  <script defer src="./js/excel.js"></script>
-  <script defer src="./js/sync.js"></script>
-  <script defer src="./js/app.js"></script>
+  <script defer src="./js/utils.js?v=2"></script>
+  <script defer src="./js/crypto.js?v=2"></script>
+  <script defer src="./js/excel.js?v=2"></script>
+  <script defer src="./js/sync.js?v=2"></script>
+  <script defer src="./js/app.js?v=2"></script>
 </body>
 </html>

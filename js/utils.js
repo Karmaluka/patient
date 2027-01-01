@@ -389,6 +389,7 @@
       version: 1,
       revision: 0,
       updatedAt: null,
+      clearedAt: null,
       patients: {},
       deletedIds: {},
       lastImports: {
@@ -404,6 +405,7 @@
     base.version = 1;
     base.revision = typeof raw.revision === 'number' ? raw.revision : 0;
     base.updatedAt = raw.updatedAt || null;
+    base.clearedAt = raw.clearedAt || null;
     base.patients = (raw.patients && typeof raw.patients === 'object') ? raw.patients : {};
     base.deletedIds = (raw.deletedIds && typeof raw.deletedIds === 'object') ? raw.deletedIds : {};
     base.lastImports = {
@@ -444,6 +446,11 @@
       }
     });
 
+    var lClear = timestampMs(local.clearedAt);
+    var rClear = timestampMs(remote.clearedAt);
+    var maxClearMs = Math.max(lClear, rClear);
+    merged.clearedAt = maxClearMs ? (lClear >= rClear ? local.clearedAt : remote.clearedAt) : null;
+
     Object.keys(allPatientIds).forEach(function (id) {
       var lp = local.patients[id];
       var rp = remote.patients[id];
@@ -456,8 +463,13 @@
         candidate = timestampMs(lp.updatedAt) >= timestampMs(rp.updatedAt) ? lp : rp;
       }
 
-      var delTs = timestampMs(merged.deletedIds[id]);
       var candTs = timestampMs(candidate.updatedAt);
+      if (maxClearMs && candTs <= maxClearMs) {
+        // База була повністю очищена пізніше, ніж оновлено запис
+        return;
+      }
+
+      var delTs = timestampMs(merged.deletedIds[id]);
       if (delTs && delTs >= candTs) {
         // Видалено пізніше, ніж оновлено запис
         return;
@@ -482,7 +494,8 @@
 
   function hasAnyData(state) {
     if (!state) return false;
-    return Object.keys(state.patients || {}).length > 0 ||
+    return Boolean(state.clearedAt) ||
+      Object.keys(state.patients || {}).length > 0 ||
       Object.keys(state.deletedIds || {}).length > 0;
   }
 

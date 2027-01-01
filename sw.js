@@ -1,15 +1,15 @@
-const CACHE_NAME = 'patient-registry-v1';
+const CACHE_NAME = 'patient-registry-v2';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css',
+  './styles.css?v=2',
   './manifest.json',
   './icon.svg',
-  './js/utils.js',
-  './js/crypto.js',
-  './js/excel.js',
-  './js/sync.js',
-  './js/app.js',
+  './js/utils.js?v=2',
+  './js/crypto.js?v=2',
+  './js/excel.js?v=2',
+  './js/sync.js?v=2',
+  './js/app.js?v=2',
   'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'
 ];
 
@@ -54,21 +54,28 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Для локальних файлів сайту: Network-first (завжди свіжа версія з GitHub Pages)
+  if (url.origin === self.location.origin) {
+    event.respondWith(
+      fetch(req).then((res) => {
+        if (res && res.status === 200) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+        }
+        return res;
+      }).catch(() => {
+        return caches.match(req).then((cached) => {
+          return cached || caches.match('./index.html');
+        });
+      })
+    );
+    return;
+  }
+
+  // Для сторонніх CDN (SheetJS): Cache-first
   event.respondWith(
     caches.match(req).then((cached) => {
-      if (cached) {
-        // Для локальних файлів оновлюємо кеш у фоні
-        if (url.origin === self.location.origin) {
-          fetch(req).then((res) => {
-            if (res && res.status === 200) {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
-            }
-          }).catch(() => {});
-        }
-        return cached;
-      }
-
+      if (cached) return cached;
       return fetch(req).then((res) => {
         if (res && (res.status === 200 || res.type === 'opaque')) {
           const copy = res.clone();
