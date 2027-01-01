@@ -79,6 +79,7 @@
     var col = {
       admission: -1,
       deptAdmission: -1,
+      discharge: -1,
       historyNo: -1,
       fullName: -1,
       sex: -1,
@@ -89,6 +90,7 @@
       misStatus: -1,
       diagnosis: -1,
       vc: -1,
+      unit: -1,
       rank: -1
     };
 
@@ -99,6 +101,8 @@
         col.deptAdmission = c;
       } else if (h === 'дата поступлення' || h === 'дата надходження' || (h.indexOf('дата поступлен') !== -1 && h.indexOf('відділен') === -1)) {
         if (col.admission === -1) col.admission = c;
+      } else if (h.indexOf('дата виписки') !== -1 || h.indexOf('виписки/смерті') !== -1 || h === 'виписка') {
+        if (col.discharge === -1) col.discharge = c;
       } else if (h.indexOf('№ історії') !== -1 || h === 'іх №' || h.indexOf('історії') !== -1) {
         col.historyNo = c;
       } else if (h === 'пацієнт' || h === 'піп' || h === 'піб') {
@@ -119,6 +123,8 @@
         if (col.diagnosis === -1) col.diagnosis = c;
       } else if (h === 'звання' || h.indexOf('військове звання') !== -1) {
         col.rank = c;
+      } else if (h.indexOf('військової частини') !== -1 || h.indexOf('місце роботи') !== -1) {
+        if (col.unit === -1) col.unit = c;
       } else if (h === 'в/ч' || h.indexOf('в/ч') === 0) {
         col.vc = c;
       }
@@ -151,11 +157,19 @@
 
       var adm = col.admission !== -1 ? utils.parseExcelDate(row[col.admission]) : { date: '', time: '' };
       var deptAdm = col.deptAdmission !== -1 ? utils.parseExcelDate(row[col.deptAdmission]) : { date: '', time: '' };
+      var dis = col.discharge !== -1 ? utils.parseExcelDate(row[col.discharge]) : { date: '', time: '' };
       var birth = col.birthDate !== -1 ? utils.parseExcelDate(row[col.birthDate]) : { date: '', time: '' };
 
       var vcRaw = col.vc !== -1 ? cellText(row[col.vc]) : '';
       var rankVal = col.rank !== -1 ? cellText(row[col.rank]) : (vcIsRank ? vcRaw : '');
-      var unitVal = (!vcIsRank && vcRaw) ? vcRaw : '';
+      var unitVal = col.unit !== -1 ? cellText(row[col.unit]) : ((!vcIsRank && vcRaw) ? vcRaw : '');
+
+      var misStatus = col.misStatus !== -1 ? cellText(row[col.misStatus]) : '';
+      var stLower = misStatus.toLowerCase();
+      var isTransferred = stLower.indexOf('перевед') !== -1;
+      var isFinished = stLower.indexOf('завершен') !== -1 || stLower.indexOf('виписан') !== -1 || stLower.indexOf('помер') !== -1;
+      var isDischarged = Boolean(dis.date) || isFinished || isTransferred;
+      var dischargeReason = isTransferred ? 'Переведено' : ((dis.date || isFinished) ? 'Виписано' : '');
 
       var placeVal = col.place !== -1 ? cellText(row[col.place]) : '';
       parsedRows.push({
@@ -167,11 +181,15 @@
         address: col.address !== -1 ? cellText(row[col.address]).replace(/\s+/g, ' ') : '',
         place: placeVal,
         doctor: col.doctor !== -1 ? cellText(row[col.doctor]).replace(/\s+/g, ' ') : '',
-        misStatus: col.misStatus !== -1 ? cellText(row[col.misStatus]) : '',
+        misStatus: misStatus,
         admissionDate: adm.date,
         admissionTime: adm.time,
         deptAdmissionDate: deptAdm.date,
         deptAdmissionTime: deptAdm.time,
+        dischargeDate: dis.date,
+        dischargeTime: dis.time,
+        isDischarged: isDischarged,
+        dischargeReason: dischargeReason,
         diagnosisMain: col.diagnosis !== -1 ? cellText(row[col.diagnosis]) : '',
         rank: rankVal,
         unit: unitVal
@@ -210,6 +228,26 @@
     return null;
   }
 
+  function rowPriority(r) {
+    if (!r.isDischarged) return 3;
+    if (r.dischargeDate && r.dischargeReason !== 'Переведено') return 2;
+    if (r.dischargeDate) return 1;
+    return 0;
+  }
+
+  function isBetterIncomingRow(candidate, current) {
+    var pc = rowPriority(candidate);
+    var pcur = rowPriority(current);
+    if (pc !== pcur) return pc > pcur;
+    var dc = candidate.deptAdmissionDate || '';
+    var dcur = current.deptAdmissionDate || '';
+    if (dc !== dcur) return dc > dcur;
+    var disc = candidate.dischargeDate || '';
+    var discur = current.dischargeDate || '';
+    if (disc !== discur) return disc > discur;
+    return true;
+  }
+
   function diffGridImport(state, parsedRows, targetDepartment) {
     var dept = targetDepartment || 'РХП';
     var deptPatients = [];
@@ -220,27 +258,45 @@
       }
     });
 
-    var added = [];
-    var updated = [];
-    var reactivated = [];
-    var matchedIds = {};
-    var seenInImport = {};
-
+    // Дедуплікація записів переведення всередині одного файлу Grid.xlsx
+    var bestByKey = {};
+    var keyOrder = [];
     for (var i = 0; i < parsedRows.length; i++) {
       var row = parsedRows[i];
       var dedupKey = row.historyNorm || ('NAME::' + row.fullName.toUpperCase() + '::' + row.birthDate);
-      if (seenInImport[dedupKey]) continue;
-      seenInImport[dedupKey] = true;
+      if (!bestByKey[dedupKey]) {
+        bestByKey[dedupKey] = row;
+        keyOrder.push(dedupKey);
+      } else if (isBetterIncomingRow(row, bestByKey[dedupKey])) {
+        bestByKey[dedupKey] = row;
+      }
+    }
 
-      var existing = findExistingMatch(deptPatients, row);
+    var added = [];
+    var updated = [];
+    var reactivated = [];
+    var dischargedByFile = [];
+    var matchedIds = {};
+
+    for (var k = 0; k < keyOrder.length; k++) {
+      var inc = bestByKey[keyOrder[k]];
+      var existing = findExistingMatch(deptPatients, inc);
       if (!existing) {
-        added.push(row);
+        added.push(inc);
       } else {
         matchedIds[existing.id] = true;
-        if (existing.status === 'discharged') {
-          reactivated.push({ existing: existing, incoming: row });
+        if (inc.isDischarged) {
+          if (existing.status !== 'discharged') {
+            dischargedByFile.push({ existing: existing, incoming: inc });
+          } else {
+            updated.push({ existing: existing, incoming: inc });
+          }
         } else {
-          updated.push({ existing: existing, incoming: row });
+          if (existing.status === 'discharged') {
+            reactivated.push({ existing: existing, incoming: inc });
+          } else {
+            updated.push({ existing: existing, incoming: inc });
+          }
         }
       }
     }
@@ -258,6 +314,7 @@
       added: added,
       updated: updated,
       reactivated: reactivated,
+      dischargedByFile: dischargedByFile,
       missingActive: missingActive
     };
   }
@@ -281,7 +338,7 @@
       deptAdmissionDate: row.deptAdmissionDate || '',
       dischargeDate: row.dischargeDate || '',
       dischargeReason: row.dischargeReason || '',
-      status: row.dischargeDate ? 'discharged' : 'active',
+      status: (row.isDischarged || row.dischargeDate) ? 'discharged' : 'active',
       unit: row.unit || '',
       rank: row.rank || '',
       diagnosisMain: row.diagnosisMain || '',
@@ -342,11 +399,37 @@
         if (inc.deptAdmissionDate) existing.deptAdmissionDate = inc.deptAdmissionDate;
         if (inc.diagnosisMain) existing.diagnosisMain = inc.diagnosisMain;
         if (inc.rank) existing.rank = inc.rank;
-        // Ручні поля (unit, diagnosisSecondary, complications, injuryDate, operations, notes) НЕ перезаписуються!
+        if (!existing.unit && inc.unit) existing.unit = inc.unit;
+        if (inc.dischargeDate && !existing.dischargeDate) {
+          existing.dischargeDate = inc.dischargeDate;
+          existing.status = 'discharged';
+        }
+        if (inc.dischargeReason && !existing.dischargeReason) {
+          existing.dischargeReason = inc.dischargeReason;
+        }
+        // Ручні поля (unit якщо вже заповнене, diagnosisSecondary, complications, injuryDate, operations, notes) НЕ перезаписуються!
         existing.updatedAt = nowIso;
         updatedCount++;
       });
     }
+
+    (diff.dischargedByFile || []).forEach(function (pair) {
+      var existing = next.patients[pair.existing.id];
+      if (!existing) return;
+      var inc = pair.incoming;
+      existing.status = 'discharged';
+      if (inc.dischargeDate) existing.dischargeDate = inc.dischargeDate;
+      if (!existing.dischargeReason && inc.dischargeReason) existing.dischargeReason = inc.dischargeReason;
+      if (inc.doctor) existing.doctor = inc.doctor;
+      if (inc.diagnosisMain) existing.diagnosisMain = inc.diagnosisMain;
+      if (inc.admissionDate) existing.admissionDate = inc.admissionDate;
+      if (inc.deptAdmissionDate) existing.deptAdmissionDate = inc.deptAdmissionDate;
+      if (inc.rank) existing.rank = inc.rank;
+      if (!existing.unit && inc.unit) existing.unit = inc.unit;
+      if (inc.misStatus) existing.misStatus = inc.misStatus;
+      existing.updatedAt = nowIso;
+      dischargedCount++;
+    });
 
     if (reactivate) {
       diff.reactivated.forEach(function (pair) {
@@ -360,6 +443,7 @@
         if (inc.admissionDate) existing.admissionDate = inc.admissionDate;
         if (inc.deptAdmissionDate) existing.deptAdmissionDate = inc.deptAdmissionDate;
         if (inc.rank) existing.rank = inc.rank;
+        if (!existing.unit && inc.unit) existing.unit = inc.unit;
         if (inc.misStatus) existing.misStatus = inc.misStatus;
         existing.updatedAt = nowIso;
         reactivatedCount++;

@@ -460,24 +460,36 @@
       html += '<div class="info-banner">Колонка <strong>В\\Ч</strong> у цьому Grid.xlsx містить військові звання — її автоматично буде перенесено в поле <strong>Звання</strong> (поле в/ч залишиться для ручного вводу).</div>';
     }
 
+    var dischargedInFile = (diff.dischargedByFile ? diff.dischargedByFile.length : 0) +
+      diff.added.filter(function (r) { return r.isDischarged; }).length;
+
     html += '<div class="preview-stats">' +
       '<div class="preview-stat preview-stat--add"><strong>' + diff.added.length + '</strong><span>Нові пацієнти</span></div>' +
       '<div class="preview-stat"><strong>' + diff.updated.length + '</strong><span>Оновляться (вже активні)</span></div>' +
-      '<div class="preview-stat"><strong>' + diff.reactivated.length + '</strong><span>Повернулись</span></div>' +
+      (dischargedInFile > 0
+        ? '<div class="preview-stat"><strong>' + dischargedInFile + '</strong><span>Виписані з файлу</span></div>'
+        : '<div class="preview-stat"><strong>' + diff.reactivated.length + '</strong><span>Повернулись</span></div>') +
       '<div class="preview-stat preview-stat--miss"><strong>' + diff.missingActive.length + '</strong><span>Зникли зі списку</span></div>' +
     '</div>';
 
     html += '<label class="checkbox-row">' +
       '<input type="checkbox" id="gridUpdateExistingChk" checked>' +
-      '<span>Оновлювати дані з МІС (лікар, діагноз, дати, звання) у вже існуючих активних пацієнтів — <strong>ручні поля (в/ч, операції, дата поранення) збережуться</strong></span>' +
+      '<span>Оновлювати дані з МІС (лікар, діагноз, дати, звання) у вже існуючих активних пацієнтів — <strong>ручні поля (операції, дата поранення, примітки) збережуться</strong></span>' +
     '</label>';
 
     if (diff.added.length > 0) {
       html += '<div class="preview-box"><h4>Нові пацієнти (' + diff.added.length + '):</h4><ul class="mini-list">';
       diff.added.slice(0, 15).forEach(function (r) {
+        var extraStatus = '';
+        if (r.dischargeDate) {
+          extraStatus = ' · виписка ' + utils.formatDateUA(r.dischargeDate);
+        } else if (r.isDischarged && r.dischargeReason) {
+          extraStatus = ' · ' + r.dischargeReason;
+        }
         html += '<li><strong>' + utils.escapeHtml(r.historyNo || '—') + '</strong> · ' +
           utils.escapeHtml(r.fullName) + ' · ' + utils.escapeHtml(r.doctor || 'лікар не вказаний') +
-          (r.rank ? ' (' + utils.escapeHtml(r.rank) + ')' : '') + '</li>';
+          (r.rank ? ' (' + utils.escapeHtml(r.rank) + ')' : '') +
+          (extraStatus ? utils.escapeHtml(extraStatus) : '') + '</li>';
       });
       if (diff.added.length > 15) {
         html += '<li>…та ще ' + (diff.added.length - 15) + ' пацієнтів</li>';
