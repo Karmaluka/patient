@@ -16,6 +16,7 @@
   var ui = {
     department: 'ALL',
     doctorFilter: null,
+    bedDaysFilter: null,
     statusFilter: 'active',
     search: '',
     sort: 'admission_desc',
@@ -243,6 +244,14 @@
       tab.classList.toggle('is-active', active);
       tab.setAttribute('aria-selected', active ? 'true' : 'false');
     });
+    document.documentElement.setAttribute('data-palette', resolveEffectivePalette());
+    var metaTheme = el('themeColorMeta');
+    if (metaTheme) {
+      var effTheme = resolveEffectiveTheme();
+      var effPalette = resolveEffectivePalette();
+      metaTheme.setAttribute('content', (THEME_META_COLORS[effTheme] || THEME_META_COLORS.dark)[effPalette] || '#0F2A21');
+    }
+    requestAnimationFrame(positionDeptThumb);
 
     // Останній імпорт
     var opvImp = state.lastImports['ОПВ'] ? utils.formatDateTimeUA(state.lastImports['ОПВ']) : '—';
@@ -257,6 +266,23 @@
     el('kpiBdUnder14').textContent = buckets.under14;
     el('kpiBd14to21').textContent = buckets.mid14to21;
     el('kpiBdOver21').textContent = buckets.over21;
+
+    document.querySelectorAll('.hero-bd-bucket[data-bd-bucket]').forEach(function (btn) {
+      var isActive = btn.getAttribute('data-bd-bucket') === ui.bedDaysFilter;
+      btn.classList.toggle('is-active', isActive);
+      btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    });
+
+    var bdChipBtn = el('clearBedDaysFilterBtn');
+    if (bdChipBtn) {
+      if (ui.bedDaysFilter) {
+        var bdLabels = { under14: 'до 14 дн.', mid14to21: '14–21 дн.', over21: '> 21 дн.' };
+        bdChipBtn.classList.remove('hidden');
+        el('activeBedDaysChipName').textContent = bdLabels[ui.bedDaysFilter] || ui.bedDaysFilter;
+      } else {
+        bdChipBtn.classList.add('hidden');
+      }
+    }
 
     // Текст пігулки періоду
     var pVal = 'весь час';
@@ -364,6 +390,14 @@
       if (ui.doctorFilter) {
         var docName = (p.doctor && p.doctor.trim()) ? p.doctor.trim() : 'Не вказано';
         if (docName !== ui.doctorFilter) return false;
+      }
+
+      if (ui.bedDaysFilter) {
+        var pBd = utils.calculateBedDays(p, ui.referenceDate);
+        if (pBd === null) return false;
+        if (ui.bedDaysFilter === 'under14' && pBd >= 14) return false;
+        if (ui.bedDaysFilter === 'mid14to21' && (pBd < 14 || pBd > 21)) return false;
+        if (ui.bedDaysFilter === 'over21' && pBd <= 21) return false;
       }
 
       if (q) {
@@ -980,6 +1014,8 @@
   function loadPrefs() {
     var def = {
       theme: 'dark',
+      hue: 'auto',
+      customColor: '#1b686a',
       fontSize: 'md',
       density: 'normal',
       hiddenDoctorCols: [],
@@ -999,6 +1035,141 @@
     return def;
   }
 
+  var CUSTOM_VAR_NAMES = [
+    '--bg', '--hero-bg', '--surface', '--raised', '--sub', '--selected',
+    '--line', '--line2', '--accent-bg', '--accent-text', '--cta-bg', '--cta-text', '--bar-fill'
+  ];
+
+  function hexToHsl(hex) {
+    var clean = String(hex || '#1b686a').replace('#', '').trim();
+    if (clean.length === 3) {
+      clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+    }
+    if (!/^[0-9a-fA-F]{6}$/.test(clean)) clean = '1b686a';
+    var r = parseInt(clean.slice(0, 2), 16) / 255;
+    var g = parseInt(clean.slice(2, 4), 16) / 255;
+    var b = parseInt(clean.slice(4, 6), 16) / 255;
+    var max = Math.max(r, g, b);
+    var min = Math.min(r, g, b);
+    var h = 0;
+    var s = 0;
+    var l = (max + min) / 2;
+    if (max !== min) {
+      var d = max - min;
+      s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h /= 6;
+    }
+    return {
+      h: Math.round(h * 360),
+      s: Math.round(s * 100),
+      l: Math.round(l * 100)
+    };
+  }
+
+  function hslStr(h, s, l, a) {
+    var sc = Math.max(0, Math.min(100, Math.round(s)));
+    var lc = Math.max(0, Math.min(100, Math.round(l)));
+    if (a !== undefined) {
+      return 'hsla(' + h + ', ' + sc + '%, ' + lc + '%, ' + a + ')';
+    }
+    return 'hsl(' + h + ', ' + sc + '%, ' + lc + '%)';
+  }
+
+  function applyCustomPaletteVars(hex, effTheme) {
+    var rootStyle = document.documentElement.style;
+    var dot = el('customHueDot');
+    var input = el('customColorInput');
+    var hexLabel = el('customColorHex');
+    var row = el('customColorRow');
+
+    var safeHex = /^#[0-9a-fA-F]{6}$/.test(String(hex || '')) ? String(hex).toLowerCase() : '#1b686a';
+    if (dot) dot.style.background = safeHex;
+    if (input && input.value.toLowerCase() !== safeHex) input.value = safeHex;
+    if (hexLabel) hexLabel.textContent = safeHex.toUpperCase();
+    if (row) row.classList.toggle('hidden', prefs.hue !== 'custom');
+
+    if (prefs.hue !== 'custom') {
+      CUSTOM_VAR_NAMES.forEach(function (v) { rootStyle.removeProperty(v); });
+      return null;
+    }
+
+    var hsl = hexToHsl(safeHex);
+    var h = hsl.h;
+    var k = Math.min(1, hsl.s / 40);
+    var baseS = Math.max(12, Math.min(82, hsl.s));
+    var baseL = Math.max(24, Math.min(48, hsl.l));
+
+    if (effTheme === 'light') {
+      var cover0 = hslStr(h, baseS, Math.max(20, baseL * 0.72));
+      var cover1 = hslStr(h, baseS * 0.96, Math.max(28, baseL * 0.95));
+      var cover2 = hslStr(h, baseS * 0.85, Math.min(58, baseL * 1.2));
+      rootStyle.setProperty('--bg', 'linear-gradient(180deg, ' + hslStr(h, 48 * k, 91) + ' 0%, ' + hslStr(h, 52 * k, 94) + ' 48%, ' + hslStr(h, 48 * k, 92) + ' 100%)');
+      rootStyle.setProperty('--hero-bg', 'linear-gradient(135deg, ' + cover0 + ' 0%, ' + cover1 + ' 52%, ' + cover2 + ' 100%)');
+      rootStyle.setProperty('--surface', hslStr(h, 45 * k, 98));
+      rootStyle.setProperty('--raised', '#FFFFFF');
+      rootStyle.setProperty('--sub', hslStr(h, 45 * k, 93));
+      rootStyle.setProperty('--selected', hslStr(h, 48 * k, 89));
+      rootStyle.setProperty('--line', hslStr(h, 40 * k, 28, 0.12));
+      rootStyle.setProperty('--line2', hslStr(h, 40 * k, 28, 0.22));
+      rootStyle.setProperty('--accent-bg', cover0);
+      rootStyle.setProperty('--accent-text', cover0);
+      rootStyle.setProperty('--cta-bg', hslStr(h, 45 * k, 97));
+      rootStyle.setProperty('--cta-text', cover0);
+      rootStyle.setProperty('--bar-fill', 'linear-gradient(90deg, ' + cover0 + ' 0%, ' + cover2 + ' 100%)');
+      return cover0;
+    }
+
+    var dc0 = hslStr(h, baseS, Math.max(11, baseL * 0.42));
+    var dc1 = hslStr(h, baseS, Math.max(18, baseL * 0.65));
+    var dc2 = hslStr(h, baseS * 0.94, Math.min(44, baseL * 0.92));
+    rootStyle.setProperty('--bg', 'linear-gradient(180deg, ' + hslStr(h, 28 * k, 8) + ' 0%, ' + hslStr(h, 22 * k, 9) + ' 48%, ' + hslStr(h, 28 * k, 6) + ' 100%)');
+    rootStyle.setProperty('--hero-bg', 'linear-gradient(135deg, ' + dc0 + ' 0%, ' + dc1 + ' 52%, ' + dc2 + ' 100%)');
+    rootStyle.setProperty('--surface', hslStr(h, 30 * k, 13));
+    rootStyle.setProperty('--raised', hslStr(h, 27 * k, 20));
+    rootStyle.setProperty('--sub', hslStr(h, 28 * k, 17));
+    rootStyle.setProperty('--selected', hslStr(h, 38 * k, 22));
+    rootStyle.setProperty('--line', hslStr(h, 55 * k, 78, 0.11));
+    rootStyle.setProperty('--line2', hslStr(h, 55 * k, 78, 0.21));
+    rootStyle.setProperty('--accent-bg', hslStr(h, Math.min(75, baseS), 39));
+    rootStyle.setProperty('--accent-text', hslStr(h, Math.min(82, baseS + 15), 74));
+    rootStyle.setProperty('--cta-bg', hslStr(h, 50 * k, 90));
+    rootStyle.setProperty('--cta-text', hslStr(h, 55 * k, 17));
+    rootStyle.setProperty('--bar-fill', 'linear-gradient(90deg, ' + hslStr(h, baseS, 40) + ' 0%, ' + hslStr(h, Math.min(82, baseS + 15), 72) + ' 100%)');
+    return dc0;
+  }
+
+  function resolveEffectiveTheme() {
+    if (prefs.theme === 'auto') {
+      return (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches)
+        ? 'light'
+        : 'dark';
+    }
+    return prefs.theme === 'light' ? 'light' : 'dark';
+  }
+
+  function resolveEffectivePalette() {
+    if (prefs.hue && prefs.hue !== 'auto') return prefs.hue;
+    if (ui.department === 'ОПВ') return 'green';
+    if (ui.department === 'РХП') return 'blue';
+    return 'mix';
+  }
+
+  var THEME_META_COLORS = {
+    dark: {
+      mix: '#0F2A21', green: '#0F2A21', blue: '#132F47',
+      teal: '#0B2D2E', gold: '#33240C', violet: '#1F1836',
+      wine: '#331420', graphite: '#1A2029'
+    },
+    light: {
+      mix: '#173D31', green: '#173D31', blue: '#24557D',
+      teal: '#125052', gold: '#6E4C12', violet: '#433172',
+      wine: '#69243B', graphite: '#3A4452'
+    }
+  };
+
   function savePrefs() {
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -1010,13 +1181,19 @@
 
   function applyPrefs() {
     var root = document.documentElement;
-    root.setAttribute('data-theme', prefs.theme || 'dark');
+    var effTheme = resolveEffectiveTheme();
+    var effPalette = resolveEffectivePalette();
+
+    root.setAttribute('data-theme', effTheme);
+    root.setAttribute('data-palette', effPalette);
     root.setAttribute('data-font-size', prefs.fontSize || 'md');
     root.setAttribute('data-density', prefs.density || 'normal');
 
+    var customMetaColor = applyCustomPaletteVars(prefs.customColor, effTheme);
+
     var toggleBtn = el('themeToggleBtn');
     if (toggleBtn) {
-      var isDark = prefs.theme !== 'light';
+      var isDark = effTheme === 'dark';
       toggleBtn.innerHTML =
         '<span class="menu-item-icon" aria-hidden="true">' + (isDark ? '☀️' : '🌙') + '</span>' +
         '<span>' + (isDark ? 'Світла тема (День)' : 'Темна тема (Ніч)') + '</span>';
@@ -1024,17 +1201,27 @@
 
     var metaTheme = el('themeColorMeta');
     if (metaTheme) {
-      metaTheme.setAttribute('content', prefs.theme === 'light' ? '#164e78' : '#0f2942');
+      var paletteColors = THEME_META_COLORS[effTheme] || THEME_META_COLORS.dark;
+      metaTheme.setAttribute('content', customMetaColor || paletteColors[effPalette] || paletteColors.mix);
     }
 
-    document.querySelectorAll('.seg-group[data-pref-group]').forEach(function (grp) {
+    document.querySelectorAll('[data-pref-group]').forEach(function (grp) {
       var key = grp.getAttribute('data-pref-group');
-      grp.querySelectorAll('.seg-btn[data-pref-value]').forEach(function (btn) {
+      grp.querySelectorAll('[data-pref-value]').forEach(function (btn) {
         btn.classList.toggle('is-active', btn.getAttribute('data-pref-value') === prefs[key]);
       });
     });
 
     applyColumnVisibility();
+  }
+
+  function positionDeptThumb() {
+    var thumb = el('deptGlassThumb');
+    if (!thumb) return;
+    var activeTab = document.querySelector('.dept-tabs .dept-tab.is-active');
+    if (!activeTab) return;
+    thumb.style.width = activeTab.offsetWidth + 'px';
+    thumb.style.transform = 'translateX(' + activeTab.offsetLeft + 'px)';
   }
 
   function applyColumnVisibility() {
@@ -1247,6 +1434,29 @@
       renderAll();
     });
 
+    // Інтерактивні картки розподілу ліжко-днів
+    document.querySelectorAll('.hero-bd-bucket[data-bd-bucket]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var bucket = btn.getAttribute('data-bd-bucket');
+        if (ui.bedDaysFilter === bucket) {
+          ui.bedDaysFilter = null;
+        } else {
+          ui.bedDaysFilter = bucket;
+          if (ui.statusFilter === 'discharged') {
+            ui.statusFilter = 'active';
+            document.querySelectorAll('.status-pill-btn[data-status]').forEach(function (b) {
+              b.classList.toggle('is-active', b.getAttribute('data-status') === 'active');
+            });
+          }
+        }
+        renderAll();
+      });
+    });
+    el('clearBedDaysFilterBtn').addEventListener('click', function () {
+      ui.bedDaysFilter = null;
+      renderAll();
+    });
+
     // Пошук / статус / сортування
     el('searchInput').addEventListener('input', function (e) {
       ui.search = e.target.value || '';
@@ -1343,22 +1553,43 @@
 
     // Тема та вигляд
     el('themeToggleBtn').addEventListener('click', function () {
-      prefs.theme = prefs.theme === 'dark' ? 'light' : 'dark';
+      var eff = resolveEffectiveTheme();
+      prefs.theme = eff === 'dark' ? 'light' : 'dark';
       savePrefs();
     });
     el('openAppearanceBtn').addEventListener('click', function () {
       applyPrefs();
       openModal('appearanceModal');
     });
-    document.querySelectorAll('.seg-group[data-pref-group]').forEach(function (grp) {
+    el('openAppearanceFromSettingsBtn').addEventListener('click', function () {
+      closeModal('settingsModal');
+      applyPrefs();
+      openModal('appearanceModal');
+    });
+    el('customColorInput').addEventListener('input', function (e) {
+      prefs.hue = 'custom';
+      prefs.customColor = e.target.value;
+      savePrefs();
+    });
+    document.querySelectorAll('[data-pref-group]').forEach(function (grp) {
       var key = grp.getAttribute('data-pref-group');
-      grp.querySelectorAll('.seg-btn[data-pref-value]').forEach(function (btn) {
+      grp.querySelectorAll('[data-pref-value]').forEach(function (btn) {
         btn.addEventListener('click', function () {
           prefs[key] = btn.getAttribute('data-pref-value');
           savePrefs();
         });
       });
     });
+
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(prefers-color-scheme: dark)');
+      if (mq && mq.addEventListener) {
+        mq.addEventListener('change', function () {
+          if (prefs.theme === 'auto') applyPrefs();
+        });
+      }
+    }
+    window.addEventListener('resize', positionDeptThumb);
 
     // Підменю
     var menuBtn = el('menuToggleBtn');

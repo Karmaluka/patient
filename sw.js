@@ -1,15 +1,15 @@
-const CACHE_NAME = 'patient-registry-v5';
+const CACHE_NAME = 'patient-registry-v8';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=5',
+  './styles.css?v=8',
   './manifest.json',
   './icon.svg',
-  './js/utils.js?v=5',
-  './js/crypto.js?v=5',
-  './js/excel.js?v=5',
-  './js/sync.js?v=5',
-  './js/app.js?v=5',
+  './js/utils.js?v=8',
+  './js/crypto.js?v=8',
+  './js/excel.js?v=8',
+  './js/sync.js?v=8',
+  './js/app.js?v=8',
   'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'
 ];
 

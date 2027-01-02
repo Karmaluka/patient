@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="uk" data-theme="dark">
+<html lang="uk" data-theme="dark" data-palette="mix">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f2942" id="themeColorMeta">
+  <meta name="theme-color" content="#0F2A21" id="themeColorMeta">
   <meta name="description" content="Локальний облік пацієнтів ОПВ та РХП, ліжко-днів і навантаження лікарів із зашифрованою синхронізацією між ПК і телефоном.">
   <title>Облік пацієнтів — ОПВ та РХП</title>
   <link rel="manifest" href="./manifest.json">
@@ -12,7 +12,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
-  <link rel="stylesheet" href="./styles.css?v=5">
+  <link rel="stylesheet" href="./styles.css?v=8">
 </head>
 <body>
   <div class="app-shell">
@@ -21,12 +21,11 @@
       <div class="hero-top">
         <div class="hero-title-group">
           <h1 class="hero-title">Пацієнти</h1>
-          <button type="button" id="importGridBtn" class="hero-cta-inline">
-            <span aria-hidden="true">+</span> Імпорт Grid.xlsx
-          </button>
+          <button type="button" id="importGridBtn" class="hero-cta-inline" title="Імпорт Grid.xlsx" aria-label="Імпорт Grid.xlsx">+</button>
         </div>
 
         <div class="dept-tabs" role="tablist" aria-label="Вибір відділення">
+          <span class="glass-thumb" id="deptGlassThumb" aria-hidden="true"></span>
           <button type="button" class="dept-tab is-active" data-dept="ALL" role="tab" aria-selected="true">
             Усі <span class="tab-badge" id="badgeAll">0</span>
           </button>
@@ -54,18 +53,18 @@
         <div class="hero-stat-card">
           <div class="hero-stat-label">Ліжко-дні (активні)</div>
           <div class="hero-bd-buckets">
-            <div class="hero-bd-bucket hero-bd-bucket--short">
+            <button type="button" class="hero-bd-bucket hero-bd-bucket--short" data-bd-bucket="under14" aria-pressed="false" title="Показати пацієнтів до 14 днів">
               <strong id="kpiBdUnder14">0</strong>
               <span>до 14 дн.</span>
-            </div>
-            <div class="hero-bd-bucket hero-bd-bucket--mid">
+            </button>
+            <button type="button" class="hero-bd-bucket hero-bd-bucket--mid" data-bd-bucket="mid14to21" aria-pressed="false" title="Показати пацієнтів 14–21 день">
               <strong id="kpiBd14to21">0</strong>
               <span>14–21 дн.</span>
-            </div>
-            <div class="hero-bd-bucket hero-bd-bucket--long">
+            </button>
+            <button type="button" class="hero-bd-bucket hero-bd-bucket--long" data-bd-bucket="over21" aria-pressed="false" title="Показати пацієнтів понад 21 день">
               <strong id="kpiBdOver21">0</strong>
               <span>&gt; 21 дн.</span>
-            </div>
+            </button>
           </div>
         </div>
       </div>
@@ -119,8 +118,8 @@
               <span>Світла тема (День)</span>
             </button>
             <button type="button" id="openAppearanceBtn" class="menu-item" role="menuitem">
-              <span class="menu-item-icon" aria-hidden="true">Аа</span>
-              <span>Вигляд (шрифт, щільність)</span>
+              <span class="menu-item-icon" aria-hidden="true">🎨</span>
+              <span>Оформлення (колір, тема, шрифт)</span>
             </button>
             <button type="button" id="openSettingsBtn" class="menu-item" role="menuitem">
               <span class="menu-item-icon" aria-hidden="true">🔄</span>
@@ -217,6 +216,9 @@
           </div>
 
           <div class="section-header-right">
+            <button type="button" id="clearBedDaysFilterBtn" class="filter-chip hidden">
+              Л/д: <strong id="activeBedDaysChipName"></strong> ×
+            </button>
             <select id="sortSelect" class="input select-sm" aria-label="Сортування">
               <option value="admission_desc">Поступлення (новіші)</option>
               <option value="admission_asc">Поступлення (давніші)</option>
@@ -496,25 +498,48 @@
           <p class="section-hint" id="storageStatsHint"></p>
         </div>
       </div>
-      <div class="modal-footer">
+      <div class="modal-footer modal-footer--spread">
+        <button type="button" id="openAppearanceFromSettingsBtn" class="btn btn-ghost btn-sm">🎨 Колір і оформлення</button>
         <button type="button" class="btn btn-secondary" data-close-modal="settingsModal">Закрити</button>
       </div>
     </div>
   </div>
 
-  <!-- Модальне вікно: Вигляд (тема, шрифт, щільність) -->
+  <!-- Модальне вікно: Оформлення та колір -->
   <div class="modal-backdrop hidden" id="appearanceModal" role="dialog" aria-modal="true" aria-labelledby="appearanceTitle">
     <div class="modal modal-sm">
       <div class="modal-header">
-        <h3 id="appearanceTitle">Налаштування вигляду</h3>
+        <h3 id="appearanceTitle">Оформлення та колір</h3>
         <button type="button" class="modal-close" data-close-modal="appearanceModal" aria-label="Закрити">×</button>
       </div>
       <div class="modal-body">
         <div class="form-field">
           <label>Тема оформлення</label>
           <div class="seg-group" data-pref-group="theme">
-            <button type="button" class="seg-btn" data-pref-value="light">☀️ День</button>
-            <button type="button" class="seg-btn" data-pref-value="dark">🌙 Ніч</button>
+            <button type="button" class="seg-btn" data-pref-value="auto">Авто</button>
+            <button type="button" class="seg-btn" data-pref-value="light">☀️ Світла</button>
+            <button type="button" class="seg-btn" data-pref-value="dark">🌙 Темна</button>
+          </div>
+        </div>
+        <div class="form-field">
+          <label>Колірна гама</label>
+          <div class="hue-grid" data-pref-group="hue">
+            <button type="button" class="hue-btn" data-pref-value="auto"><span class="hue-dot hue-dot--mix"></span>Авто</button>
+            <button type="button" class="hue-btn" data-pref-value="green"><span class="hue-dot hue-dot--green"></span>Зелена</button>
+            <button type="button" class="hue-btn" data-pref-value="blue"><span class="hue-dot hue-dot--blue"></span>Синя</button>
+            <button type="button" class="hue-btn" data-pref-value="teal"><span class="hue-dot hue-dot--teal"></span>Бірюзова</button>
+            <button type="button" class="hue-btn" data-pref-value="gold"><span class="hue-dot hue-dot--gold"></span>Золота</button>
+            <button type="button" class="hue-btn" data-pref-value="violet"><span class="hue-dot hue-dot--violet"></span>Фіолетова</button>
+            <button type="button" class="hue-btn" data-pref-value="wine"><span class="hue-dot hue-dot--wine"></span>Вишнева</button>
+            <button type="button" class="hue-btn" data-pref-value="graphite"><span class="hue-dot hue-dot--graphite"></span>Графітова</button>
+            <button type="button" class="hue-btn hue-btn--custom" data-pref-value="custom"><span class="hue-dot" id="customHueDot"></span>Свій колір</button>
+          </div>
+          <div id="customColorRow" class="custom-color-row hidden">
+            <label for="customColorInput" class="custom-color-label">Оберіть відтінок:</label>
+            <div class="custom-color-picker">
+              <input type="color" id="customColorInput" value="#1b686a" aria-label="Свій колір оформлення">
+              <span id="customColorHex" class="custom-color-hex">#1B686A</span>
+            </div>
           </div>
         </div>
         <div class="form-field">
@@ -569,10 +594,10 @@
 
   <!-- Залежності (класичні скрипти для підтримки file:// та GitHub Pages) -->
   <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script defer src="./js/utils.js?v=5"></script>
-  <script defer src="./js/crypto.js?v=5"></script>
-  <script defer src="./js/excel.js?v=5"></script>
-  <script defer src="./js/sync.js?v=5"></script>
-  <script defer src="./js/app.js?v=5"></script>
+  <script defer src="./js/utils.js?v=8"></script>
+  <script defer src="./js/crypto.js?v=8"></script>
+  <script defer src="./js/excel.js?v=8"></script>
+  <script defer src="./js/sync.js?v=8"></script>
+  <script defer src="./js/app.js?v=8"></script>
 </body>
 </html>
